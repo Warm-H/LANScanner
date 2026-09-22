@@ -33,6 +33,20 @@ LANScanner 不只是一个局域网扫描器。它把“找设备、确认能不
 - macOS 下载：https://github.com/ChickmagnetL/LANScanner/releases/latest/download/LANScanner-macos.dmg
 - Linux 下载：https://github.com/ChickmagnetL/LANScanner/releases/latest/download/LANScanner-linux-x86_64.AppImage
 
+### ⚠️ macOS 用户注意：首次打开提示“已损坏”？
+
+macOS 安装包**没有 Apple 开发者签名，也没有做公证（notarization）**，因此从浏览器下载后首次打开会被 Gatekeeper 拦截，提示「“LANScanner”已损坏，无法打开」。文件本身没有损坏，这是 macOS 对未签名应用的拦截。
+
+把 `LANScanner.app` 拖进「应用程序」后，在终端执行下面这条命令即可（只需执行一次）：
+
+```bash
+sudo xattr -cr /Applications/LANScanner.app
+```
+
+如果 App 装在别的位置，把路径换成实际路径；不拖进「应用程序」而直接在挂载的 DMG 里运行的话，路径是 `/Volumes/LANScanner/LANScanner.app`。
+
+也可以使用 Apple 官方的方式：先双击一次让它触发拦截，再打开「系统设置 → 隐私与安全性」，在“安全性”区域点击「仍要打开」。注意 **macOS 15 (Sequoia) 及以后，Apple 已移除“按住 Control 右键 → 打开”的绕过方式**，右键打不开属正常现象。参考 Apple 官方说明：https://support.apple.com/zh-cn/102445
+
 ---
 
 ## 🚀 使用说明

@@ -38,6 +38,20 @@ If you frequently switch between development boards, minicomputers, Raspberry Pi
 - macOS download: https://github.com/ChickmagnetL/LANScanner/releases/latest/download/LANScanner-macos.dmg
 - Linux download: https://github.com/ChickmagnetL/LANScanner/releases/latest/download/LANScanner-linux-x86_64.AppImage
 
+### ⚠️ macOS: "LANScanner is damaged and can't be opened"?
+
+The macOS build is **not signed with an Apple Developer certificate and not notarized**, so Gatekeeper blocks it the first time you open it after downloading. The file is not actually damaged — this is macOS refusing to run an unsigned app.
+
+Drag `LANScanner.app` into Applications, then run this once in Terminal:
+
+```bash
+sudo xattr -cr /Applications/LANScanner.app
+```
+
+Replace the path if you installed it elsewhere (`/Volumes/LANScanner/LANScanner.app` when running directly from the mounted DMG).
+
+You can also use Apple's official route: try to open the app once, then go to System Settings → Privacy & Security and click "Open Anyway" in the Security section. Note that **since macOS 15 (Sequoia) Apple has removed the Control-click → Open workaround**, so right-clicking will not open it. Reference: https://support.apple.com/102445
+
 ---
 
 ## 🚀 Usage
