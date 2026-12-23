@@ -1,1 +1,1 @@
-// Phase 1 placeholder: update handlers will be extracted in later slices.
+// Update handler implementations live in the sibling modules of `shell::update`.

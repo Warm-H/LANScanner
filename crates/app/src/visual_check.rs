@@ -21,10 +21,11 @@ pub enum VisualScene {
     DockerModal,
     CredentialModal,
     CredentialEditing,
+    HistoryModal,
 }
 
 impl VisualScene {
-    pub const MINIMAL_SET: [Self; 13] = [
+    pub const MINIMAL_SET: [Self; 14] = [
         Self::Idle,
         Self::DarkMode,
         Self::Scanning,
@@ -38,6 +39,7 @@ impl VisualScene {
         Self::DockerModal,
         Self::CredentialModal,
         Self::CredentialEditing,
+        Self::HistoryModal,
     ];
 
     pub fn is_help(self: &Self) -> bool {
@@ -59,6 +61,7 @@ impl VisualScene {
             "docker-modal" => Some(Self::DockerModal),
             "credential-modal" => Some(Self::CredentialModal),
             "credential-editing" => Some(Self::CredentialEditing),
+            "history-modal" => Some(Self::HistoryModal),
             _ => None,
         }
     }
@@ -78,6 +81,7 @@ impl VisualScene {
             Self::DockerModal => "docker-modal.png",
             Self::CredentialModal => "credential-modal.png",
             Self::CredentialEditing => "credential-editing.png",
+            Self::HistoryModal => "history-modal.png",
         }
     }
 }
@@ -99,7 +103,7 @@ impl VisualCheckConfig {
         } else {
             let scene = VisualScene::parse(scene_arg).ok_or_else(|| {
                 format!(
-                    "invalid scene `{scene_arg}`; expected idle|dark-mode|scanning|verifying|selected-device|network-dropdown|user-dropdown|rustdesk-credential|help-modal|help-modal-dark|docker-modal|credential-modal|credential-editing|all"
+                    "invalid scene `{scene_arg}`; expected idle|dark-mode|scanning|verifying|selected-device|network-dropdown|user-dropdown|rustdesk-credential|help-modal|help-modal-dark|docker-modal|credential-modal|credential-editing|history-modal|all"
                 )
             })?;
             vec![scene]
@@ -123,6 +127,7 @@ pub enum VisualModalPreset {
         containers: Vec<Container>,
         selected_container_id: Option<String>,
     },
+    History,
 }
 
 #[derive(Debug, Clone)]
@@ -559,6 +564,37 @@ pub fn scene_preset(scene: VisualScene, credentials: &[Credential]) -> VisualSce
                 editing_credential_username: editing_username,
                 new_credential_username,
                 new_credential_password: String::from("new-password"),
+                connection_status: None,
+                notice: None,
+            }
+        }
+        VisualScene::HistoryModal => {
+            let devices = sample_devices();
+            VisualScenePreset {
+                language,
+                dark_mode: false,
+                networks: base_networks.clone(),
+                selected_network_id: base_selected_network_id.clone(),
+                network_dropdown_open: false,
+                user_dropdown_open: false,
+                is_scanning: false,
+                is_refreshing_networks: false,
+                is_verifying: false,
+                has_scanned: true,
+                scan_progress: None,
+                devices,
+                selected_device_id: None,
+                verify_progress: None,
+                selected_username: default_selected_username.clone(),
+                ssh_username: default_ssh_username.clone(),
+                password: default_password.clone(),
+                vnc_enabled: false,
+                vnc_user: String::new(),
+                vnc_password: String::new(),
+                modal: VisualModalPreset::History,
+                editing_credential_username: None,
+                new_credential_username: String::new(),
+                new_credential_password: String::new(),
                 connection_status: None,
                 notice: None,
             }

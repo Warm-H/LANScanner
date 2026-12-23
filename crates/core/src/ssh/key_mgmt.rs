@@ -660,16 +660,18 @@ fn prepare_windows_user_key_for_external_use(
         fs::rename(&staging_path, &temp_path)?;
         committed_temp = true;
 
-        let staging_pub_path = staging_path.with_extension("pub");
+        // The staging file shares the same `.pub` sidecar path as the final temp key
+        // (because `with_extension("pub")` drops the `.staging-<nonce>` suffix), so
+        // moving it here used to remove the freshly generated public key and then fail
+        // with "file not found". Regenerate the sidecar from the committed private key
+        // instead.
         let temp_pub_path = temp_path.with_extension("pub");
-        if staging_pub_path.is_file() {
-            match fs::remove_file(&temp_pub_path) {
-                Ok(()) => {}
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(KeyError::Io(error)),
-            }
-            fs::rename(&staging_pub_path, &temp_pub_path)?;
+        match fs::remove_file(&temp_pub_path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(KeyError::Io(error)),
         }
+        ensure_public_key_file(&temp_path)?;
 
         validate_reusable_external_temp_key(&temp_path)?;
         Ok(())

@@ -30,8 +30,16 @@ pub(super) fn handle_networks_refreshed(
 }
 
 pub(super) fn handle_select_network(app: &mut ShellApp, network_id: String) -> Task<Message> {
-    app.selected_network_id = Some(network_id);
+    if !app.networks.iter().any(|network| network.id == network_id) {
+        return Task::none();
+    }
     app.network_dropdown_open = false;
+    if app.selected_network_id.as_deref() == Some(network_id.as_str()) {
+        return Task::none();
+    }
+    app.selected_network_id = Some(network_id);
+    // Results from the previous interface belong to another subnet.
+    super::scan_impl::clear_scan_results(app);
     Task::none()
 }
 
@@ -69,15 +77,34 @@ pub(super) fn apply_networks(app: &mut ShellApp, networks: Vec<NetworkInterface>
         return;
     }
 
+    let networks = super::super::network_meta::sort_networks_for_display(networks);
     let selected = app
         .selected_network_id
         .as_deref()
         .and_then(|selected_id| networks.iter().find(|iface| iface.id == selected_id))
         .cloned()
+        .or_else(|| {
+            super::super::network_meta::preferred_network_id(&networks)
+                .and_then(|preferred_id| {
+                    networks
+                        .iter()
+                        .find(|iface| iface.id == preferred_id)
+                        .cloned()
+                })
+        })
         .or_else(|| networks.first().cloned());
+
+    let next_selected_id = selected.as_ref().map(|network| network.id.clone());
+    let selection_changed = app.selected_network_id != next_selected_id;
 
     app.network_dropdown_open = false;
     app.networks_signature = signature;
-    app.selected_network_id = selected.as_ref().map(|network| network.id.clone());
+    app.selected_network_id = next_selected_id;
     app.networks = networks;
+
+    if selection_changed && app.viewing_history.is_none() {
+        // The interface changed under us (e.g. Wi-Fi reconnected): never show
+        // hosts from the previous subnet as if they belonged to the new one.
+        super::scan_impl::clear_scan_results(app);
+    }
 }

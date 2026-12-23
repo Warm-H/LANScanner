@@ -54,6 +54,10 @@ const LOADER_ASSET: &[u8] = include_bytes!("../../../../icon/loader.svg");
 const LOADER_CIRCLE_ASSET: &[u8] = include_bytes!("../../../../icon/loader-circle.svg");
 const LOADER_PINWHEEL_ASSET: &[u8] = include_bytes!("../../../../icon/loader-pinwheel.svg");
 const GITHUB_ASSET: &[u8] = include_bytes!("../../../../icon/github.svg");
+const CLOCK_ASSET: &[u8] = include_bytes!("../../../../icon/clock.svg");
+const DOWNLOAD_ASSET: &[u8] = include_bytes!("../../../../icon/download.svg");
+const COPY_ASSET: &[u8] = include_bytes!("../../../../icon/copy.svg");
+const ARROW_LEFT_ASSET: &[u8] = include_bytes!("../../../../icon/arrow-left.svg");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Glyph {
@@ -95,6 +99,10 @@ pub enum Glyph {
     Spinner3,
     Spinner4,
     GitHub,
+    History,
+    Download,
+    Copy,
+    ArrowLeft,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -596,12 +604,16 @@ fn glyph_bytes(kind: Glyph) -> &'static [u8] {
         Glyph::Spinner3 => LOADER_PINWHEEL_ASSET,
         Glyph::Spinner4 => CIRCLE_DASHED_ASSET,
         Glyph::GitHub => GITHUB_ASSET,
+        Glyph::History => CLOCK_ASSET,
+        Glyph::Download => DOWNLOAD_ASSET,
+        Glyph::Copy => COPY_ASSET,
+        Glyph::ArrowLeft => ARROW_LEFT_ASSET,
     }
 }
 
 fn cached_glyph_handle(kind: Glyph) -> svg::Handle {
     const INIT: std::sync::OnceLock<svg::Handle> = std::sync::OnceLock::new();
-    static HANDLES: [std::sync::OnceLock<svg::Handle>; 38] = [INIT; 38];
+    static HANDLES: [std::sync::OnceLock<svg::Handle>; 42] = [INIT; 42];
 
     HANDLES[kind as usize]
         .get_or_init(|| svg::Handle::from_memory(glyph_bytes(kind)))

@@ -1,14 +1,50 @@
 use iced::widget::{button, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Fill, Length, Theme, border};
-use ssh_core::scanner::{Device, DeviceStatus, DeviceType};
+use ssh_core::scanner::{Device, DeviceStatus, DeviceType, SshPortProbeStatus};
 
 use crate::theme::{
     self, AppLanguage, colors, fonts,
-    icons::{self, FrameSpec, Glyph},
+    icons::{self, Glyph},
 };
 
 const DEVICE_ROW_HORIZONTAL_PADDING: f32 = 12.0;
 const DEVICE_ROW_VERTICAL_PADDING: f32 = 10.0;
+
+/// Badge describing how a device differs from the previous scan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceDiffTag {
+    New,
+    Changed,
+}
+
+impl DeviceDiffTag {
+    pub fn label(self, app_language: AppLanguage) -> &'static str {
+        match (self, app_language) {
+            (Self::New, AppLanguage::Chinese) => "新增",
+            (Self::New, AppLanguage::English) => "New",
+            (Self::Changed, AppLanguage::Chinese) => "有变化",
+            (Self::Changed, AppLanguage::English) => "Changed",
+        }
+    }
+}
+
+/// Extra per-row information rendered next to the device name/IP.
+#[derive(Debug, Clone)]
+pub struct DeviceRowMeta {
+    pub ssh_port_status: SshPortProbeStatus,
+    pub note: Option<String>,
+    pub diff: Option<DeviceDiffTag>,
+}
+
+impl Default for DeviceRowMeta {
+    fn default() -> Self {
+        Self {
+            ssh_port_status: SshPortProbeStatus::Unchecked,
+            note: None,
+            diff: None,
+        }
+    }
+}
 
 pub enum PlaceholderState {
     Idle,
@@ -19,26 +55,32 @@ pub enum PlaceholderState {
         spinner_frame: &'static str,
         progress: Option<(usize, usize)>,
     },
-    EmptyResults,
-}
-
-#[derive(Debug, Clone, Copy)]
-enum PlaceholderVisual {
-    Glyph(Glyph),
-    RotatingRefresh(&'static str),
+    /// The scan finished but the subnet reported no online hosts at all.
+    EmptySubnet,
+    /// Online devices exist but none match the current search query.
+    NoSearchResults {
+        query: String,
+    },
+    /// Online devices exist but none have an open SSH port.
+    NoSshDevices {
+        online: usize,
+    },
+    /// Results are hidden by the active filter (e.g. SSH filter with no hosts).
+    NoMatches,
 }
 
 pub fn view<'a, Message>(
     devices: &'a [Device],
     selected_device_id: Option<&'a str>,
     app_language: AppLanguage,
+    meta: impl Fn(&Device) -> DeviceRowMeta + Copy + 'a,
     on_select: impl Fn(String) -> Message + Copy + 'a,
 ) -> Element<'a, Message>
 where
     Message: Clone + 'a,
 {
     if devices.is_empty() {
-        return placeholder(PlaceholderState::EmptyResults, app_language);
+        return placeholder(PlaceholderState::NoMatches, app_language);
     }
 
     let items = devices.iter().fold(
@@ -46,7 +88,8 @@ where
         |column, device| {
             let is_selected = selected_device_id == Some(device.id.as_str());
             let select_message = on_select(device.id.clone());
-            let item = button(device_row(device, is_selected, app_language))
+            let row_meta = meta(device);
+            let item = button(device_row(device, row_meta, is_selected, app_language))
                 .width(Fill)
                 .padding([DEVICE_ROW_VERTICAL_PADDING, DEVICE_ROW_HORIZONTAL_PADDING])
                 .style(move |theme: &Theme, status| device_row_style(theme, status, is_selected))
@@ -65,12 +108,63 @@ where
 
 fn device_row<'a, Message: 'a>(
     device: &'a Device,
+    meta: DeviceRowMeta,
     is_selected: bool,
     app_language: AppLanguage,
 ) -> Element<'a, Message> {
+    let name_container = container(
+        text(&device.name)
+            .font(fonts::semibold())
+            .size(14)
+            .line_height(1.2)
+            .wrapping(iced::widget::text::Wrapping::None)
+            .style(move |theme: &Theme| {
+                let palette = colors::palette(theme);
+                let is_dark = palette.card == colors::DARK.card;
+
+                if is_selected {
+                    if is_dark {
+                        theme::solid_text(colors::rgb(0xBF, 0xDB, 0xFE))
+                    } else {
+                        theme::solid_text(palette.primary)
+                    }
+                } else {
+                    theme::text_primary(theme)
+                }
+            }),
+    )
+    .width(Fill)
+    .clip(true);
+
+    let name_row = row![
+        name_container,
+        meta.diff
+            .map(|tag| diff_tag(tag, app_language))
+            .unwrap_or_else(|| container(text("")).width(0).into()),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center)
+    .width(Fill);
+
+    let mut details = column![
+        name_row,
+        row![
+            ip_selection_affordance(&device.ip, is_selected),
+            ssh_port_pill(meta.ssh_port_status, app_language),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center),
+    ]
+    .spacing(5)
+    .width(Fill);
+
+    if let Some(note) = meta.note.filter(|note| !note.trim().is_empty()) {
+        details = details.push(note_line(note, app_language));
+    }
+
     row![
         device_icon(device.device_type, is_selected),
-        device_row_details(&device.name, &device.ip, is_selected),
+        details,
         status_badge(device.status, app_language),
     ]
     .spacing(12)
@@ -78,34 +172,93 @@ fn device_row<'a, Message: 'a>(
     .into()
 }
 
-fn device_row_details<'a, Message>(
-    name: &'a str,
-    ip: &'a str,
-    selected: bool,
-) -> Element<'a, Message>
-where
-    Message: 'a,
-{
-    column![
-        text(name)
-            .font(fonts::semibold())
-            .size(14)
-            .width(Fill)
-            .line_height(1.2)
-            .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
-            .style(move |theme: &Theme| {
-                let palette = colors::palette(theme);
-
-                if selected {
-                    theme::solid_text(palette.primary)
-                } else {
-                    theme::text_primary(theme)
-                }
-            }),
-        ip_selection_affordance(ip, selected),
-    ]
-    .spacing(5)
+fn note_line<'a, Message: 'a>(note: String, app_language: AppLanguage) -> Element<'a, Message> {
+    let note = note.trim().to_owned();
+    let label = match app_language {
+        AppLanguage::Chinese => format!("备注：{note}"),
+        AppLanguage::English => format!("Note: {note}"),
+    };
+    let muted = colors::rgb(0x8A, 0x93, 0xA1);
+    container(
+        row![
+            icons::centered(Glyph::Pencil, 14.0, 10.0, muted),
+            text(label)
+                .size(11)
+                .wrapping(iced::widget::text::Wrapping::None)
+                .style(|theme: &Theme| theme::text_muted(theme)),
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center),
+    )
     .width(Fill)
+    .clip(true)
+    .into()
+}
+
+fn diff_tag<'a, Message: 'a>(tag: DeviceDiffTag, app_language: AppLanguage) -> Element<'a, Message> {
+    let (r, g, b) = match tag {
+        DeviceDiffTag::New => (0x16u8, 0xA3u8, 0x4Au8),
+        DeviceDiffTag::Changed => (0xD9u8, 0x77u8, 0x06u8),
+    };
+    let tone = colors::rgb(r, g, b);
+    let label = tag.label(app_language);
+    container(
+        text(label)
+            .font(fonts::semibold())
+            .size(10)
+            .wrapping(iced::widget::text::Wrapping::None)
+            .style(move |_| theme::solid_text(tone)),
+    )
+    .padding([2, 6])
+    .style(move |_theme: &Theme| {
+        container::Style::default()
+            .background(colors::rgba(r, g, b, 0.12))
+            .border(iced::Border {
+                color: colors::rgba(r, g, b, 0.34),
+                width: 1.0,
+                radius: border::radius(999),
+            })
+    })
+    .into()
+}
+
+fn ssh_port_pill<'a, Message: 'a>(
+    status: SshPortProbeStatus,
+    app_language: AppLanguage,
+) -> Element<'a, Message> {
+    let _ = app_language;
+    let (label, tone) = match status {
+        SshPortProbeStatus::Open => ("SSH 22", colors::rgb(0x16, 0xA3, 0x4A)),
+        SshPortProbeStatus::Closed => match app_language {
+            AppLanguage::Chinese => ("无 SSH", colors::rgb(0x8A, 0x93, 0xA1)),
+            AppLanguage::English => ("No SSH", colors::rgb(0x8A, 0x93, 0xA1)),
+        },
+        SshPortProbeStatus::Unchecked => ("SSH ?", colors::rgb(0x8A, 0x93, 0xA1)),
+    };
+
+    container(
+        text(label)
+            .font(fonts::body())
+            .size(10)
+            .wrapping(iced::widget::text::Wrapping::None)
+            .style(move |_| theme::solid_text(tone)),
+    )
+    .padding([3, 7])
+    .style(move |theme: &Theme| {
+        let palette = colors::palette(theme);
+        let is_dark = palette.card == colors::DARK.card;
+        let (r, g, b, alpha) = match status {
+            SshPortProbeStatus::Open => (0x16u8, 0xA3u8, 0x4Au8, 0.09),
+            _ => (0x8Au8, 0x93u8, 0xA1u8, if is_dark { 0.14 } else { 0.10 }),
+        };
+        container::Style::default()
+            .background(colors::rgba(r, g, b, alpha))
+            .border(iced::Border {
+                color: colors::rgba(r, g, b, 0.26),
+                width: 1.0,
+                radius: border::radius(999),
+            })
+    })
     .into()
 }
 
@@ -159,16 +312,22 @@ where
 {
     container(
         text(format!("IP: {ip}"))
-            .size(12)
+            .size(11)
+            .wrapping(iced::widget::text::Wrapping::None)
             .style(move |theme: &Theme| {
+                let palette = colors::palette(theme);
                 if selected {
-                    theme::solid_text(colors::rgb(0x1D, 0x4E, 0x89))
+                    if palette.card == colors::DARK.card {
+                        theme::solid_text(colors::rgb(0xBF, 0xDB, 0xFE))
+                    } else {
+                        theme::solid_text(colors::rgb(0x1D, 0x4E, 0x89))
+                    }
                 } else {
                     theme::text_muted(theme)
                 }
             }),
     )
-    .padding([4.0, 10.0])
+    .padding([3.0, 8.0])
     .style(move |theme: &Theme| {
         let palette = colors::palette(theme);
         let is_dark = palette.card == colors::DARK.card;
@@ -212,40 +371,118 @@ fn empty_state_panel<'a, Message: 'a>(
     state: PlaceholderState,
     app_language: AppLanguage,
 ) -> Element<'a, Message> {
-    if matches!(state, PlaceholderState::Idle) {
-        return idle_state_panel(app_language);
-    }
-
     let (visual, chip_label, accent, title, description) = match state {
-        PlaceholderState::Idle => unreachable!(),
+        PlaceholderState::Idle => (
+            PlaceholderVisual::Glyph(Glyph::Radar),
+            localized(app_language, "等待开始", "Ready To Scan"),
+            colors::rgb(0x6B, 0x72, 0x80),
+            localized_string(app_language, "尚未进行扫描", "No Scan Yet"),
+            localized_string(
+                app_language,
+                "确认左侧网卡后点击“开始扫描”，发现的局域网设备会实时显示在这里。",
+                "Pick a network on the left and click \"Start Scan\". Discovered LAN devices will appear here in real time.",
+            ),
+        ),
         PlaceholderState::RefreshingNetworks { spinner_frame } => (
             PlaceholderVisual::RotatingRefresh(spinner_frame),
-            refreshing_networks_chip_label(app_language),
+            localized(app_language, "同步网卡", "Refreshing Networks"),
             colors::rgb(0x3B, 0x82, 0xF6),
-            refreshing_networks_title(app_language),
-            refreshing_networks_description(app_language),
+            localized_string(app_language, "正在准备扫描上下文", "Preparing Scan Context"),
+            localized_string(
+                app_language,
+                "正在读取本机网络接口与目标网段，完成后即可选择可扫描网卡。",
+                "Reading local network interfaces and target subnets. You can start scanning as soon as the list is ready.",
+            ),
         ),
         PlaceholderState::Scanning {
             spinner_frame,
             progress,
         } => (
             PlaceholderVisual::RotatingRefresh(spinner_frame),
-            scanning_chip_label(app_language),
+            localized(app_language, "扫描进行中", "Scanning"),
             colors::rgb(0x3B, 0x82, 0xF6),
-            scanning_title(app_language),
+            localized_string(app_language, "结果列表等待回填", "Waiting For Results"),
             match progress {
-                Some((scanned, total)) if total > 0 => {
-                    scanning_progress_description(app_language, scanned, total)
-                }
-                _ => scanning_description(app_language),
+                Some((scanned, total)) if total > 0 => match app_language {
+                    AppLanguage::Chinese => format!(
+                        "当前扫描进度 {scanned}/{total}，发现的设备会在这里逐步回到列表。"
+                    ),
+                    AppLanguage::English => format!(
+                        "Progress {scanned}/{total}. Newly discovered devices will appear here as the scan continues."
+                    ),
+                },
+                _ => localized_string(
+                    app_language,
+                    "扫描任务刚刚启动，正在建立目标列表并等待第一批结果返回。",
+                    "The scan has just started. Building the target list and waiting for the first results.",
+                ),
             },
         ),
-        PlaceholderState::EmptyResults => (
-            PlaceholderVisual::Glyph(Glyph::Search),
-            empty_results_chip_label(app_language),
+        PlaceholderState::EmptySubnet => (
+            PlaceholderVisual::Glyph(Glyph::Radar),
+            localized(app_language, "未发现在线设备", "No Online Devices"),
             colors::rgb(0xEA, 0x58, 0x0C),
-            empty_results_title(app_language),
-            empty_results_description(app_language),
+            localized_string(
+                app_language,
+                "当前网段未发现设备",
+                "No Devices On This Subnet",
+            ),
+            localized_string(
+                app_language,
+                "没有主机响应 ARP / 邻居发现。请确认所选网卡是否为真实局域网接口（避免虚拟或隧道网卡），也可以稍后重试。",
+                "No hosts responded to ARP / neighbor discovery. Make sure you picked a real LAN interface (not a virtual or tunnel adapter), or try again later.",
+            ),
+        ),
+        PlaceholderState::NoSearchResults { query } => {
+            let title = match app_language {
+                AppLanguage::Chinese => format!("没有匹配“{query}”的设备"),
+                AppLanguage::English => format!("No devices match \"{query}\""),
+            };
+            (
+                PlaceholderVisual::Glyph(Glyph::Search),
+                localized(app_language, "搜索无结果", "No Matches"),
+                colors::rgb(0xEA, 0x58, 0x0C),
+                title,
+                localized_string(
+                    app_language,
+                    "可以尝试 IP、设备名称、MAC 地址或备注中的关键字，或清空搜索框查看全部结果。",
+                    "Try an IP, device name, MAC address, or note keyword, or clear the search box to see all results.",
+                ),
+            )
+        }
+        PlaceholderState::NoSshDevices { online } => {
+            let title = match app_language {
+                AppLanguage::Chinese => format!("已发现 {online} 台在线设备，但都没有开放 SSH 端口"),
+                AppLanguage::English => {
+                    format!("Found {online} online device(s), but none expose an SSH port")
+                }
+            };
+            (
+                PlaceholderVisual::Glyph(Glyph::Terminal),
+                localized(app_language, "SSH 筛选为空", "No SSH Devices"),
+                colors::rgb(0xEA, 0x58, 0x0C),
+                title,
+                localized_string(
+                    app_language,
+                    "切换到“全部在线”可以查看所有已发现的设备，或确认目标设备已开启 SSH 服务后再重新扫描。",
+                    "Switch to \"All Online\" to see every discovered device, or make sure the target device has SSH enabled and scan again.",
+                ),
+            )
+        }
+        PlaceholderState::NoMatches => (
+            PlaceholderVisual::Glyph(Glyph::Search),
+            localized(app_language, "无匹配结果", "No Matches"),
+            colors::rgb(0xEA, 0x58, 0x0C),
+            localized_string(
+                app_language,
+                "当前筛选条件下没有设备",
+                "No Devices Under Current Filter",
+            ),
+            localized_string(
+                app_language,
+                "调整筛选条件或清空搜索关键字后再试。",
+                "Adjust the filters or clear the search query and try again.",
+            ),
         ),
     };
 
@@ -255,17 +492,23 @@ fn empty_state_panel<'a, Message: 'a>(
             empty_state_icon(visual, accent),
             text(title)
                 .font(fonts::semibold())
-                .size(14)
+                .size(15)
+                .width(Fill)
+                .align_x(Alignment::Center)
                 .style(|theme: &Theme| theme::text_primary(theme)),
             text(description)
                 .size(12)
+                .line_height(1.45)
+                .width(Fill)
+                .align_x(Alignment::Center)
                 .style(|theme: &Theme| theme::text_muted(theme)),
         ]
         .spacing(12)
         .align_x(Alignment::Center),
     )
-    .width(Length::Fixed(236.0))
-    .padding([22, 20])
+    .width(Fill)
+    .max_width(452.0)
+    .padding([24, 24])
     .style(|theme: &Theme| {
         let palette = colors::palette(theme);
 
@@ -278,58 +521,6 @@ fn empty_state_panel<'a, Message: 'a>(
             })
     })
     .into()
-}
-
-fn idle_state_panel<'a, Message: 'a>(app_language: AppLanguage) -> Element<'a, Message> {
-    const PANEL_WIDTH: f32 = 208.0;
-    const ICON_SIZE: f32 = 58.0;
-    const ICON_GLYPH: f32 = 20.0;
-    const TITLE_SIZE: f32 = 12.0;
-
-    let tone = colors::rgb(0x8A, 0x93, 0xA1);
-    let background = colors::rgba(0x8A, 0x93, 0xA1, 0.08);
-
-    let icon = icons::framed(
-        Glyph::Search,
-        FrameSpec {
-            width: ICON_SIZE,
-            height: ICON_SIZE,
-            icon_size: ICON_GLYPH,
-            tone,
-            background,
-            border_color: colors::rgba(0x8A, 0x93, 0xA1, 0.12),
-            radius: 8.0,
-        },
-    );
-
-    let panel = container(
-        column![
-            container(icon).width(Fill).center_x(Fill),
-            container(
-                text(idle_state_title(app_language))
-                    .font(fonts::semibold())
-                    .size(TITLE_SIZE)
-                    .style(move |_| theme::solid_text(tone)),
-            )
-            .width(Fill)
-            .center_x(Fill),
-        ]
-        .spacing(10)
-        .align_x(Alignment::Center),
-    )
-    .width(Length::Fixed(PANEL_WIDTH))
-    .padding([2, 2]);
-
-    container(panel)
-        .width(Fill)
-        .padding(iced::Padding {
-            top: 0.0,
-            right: 0.0,
-            bottom: 12.0,
-            left: 0.0,
-        })
-        .center_x(Fill)
-        .into()
 }
 
 fn empty_state_icon<'a, Message: 'a>(
@@ -452,6 +643,7 @@ fn status_badge<'a, Message: 'a>(
             text(label)
                 .font(fonts::body())
                 .size(11)
+                .wrapping(iced::widget::text::Wrapping::None)
                 .style(move |_| theme::solid_text(tone)),
         ]
         .spacing(7)
@@ -481,101 +673,15 @@ fn status_badge<'a, Message: 'a>(
     .into()
 }
 
-fn idle_state_title(app_language: AppLanguage) -> &'static str {
-    match app_language {
-        AppLanguage::Chinese => "尚未进行扫描",
-        AppLanguage::English => "No Scan Yet",
+fn localized(language: AppLanguage, chinese: &'static str, english: &'static str) -> &'static str {
+    match language {
+        AppLanguage::Chinese => chinese,
+        AppLanguage::English => english,
     }
 }
 
-fn refreshing_networks_chip_label(app_language: AppLanguage) -> &'static str {
-    match app_language {
-        AppLanguage::Chinese => "同步网卡",
-        AppLanguage::English => "Refreshing Networks",
-    }
-}
-
-fn refreshing_networks_title(app_language: AppLanguage) -> &'static str {
-    match app_language {
-        AppLanguage::Chinese => "正在准备扫描上下文",
-        AppLanguage::English => "Preparing Scan Context",
-    }
-}
-
-fn refreshing_networks_description(app_language: AppLanguage) -> String {
-    match app_language {
-        AppLanguage::Chinese => {
-            String::from("正在读取本机网络接口与目标网段，完成后即可选择可扫描网卡。")
-        }
-        AppLanguage::English => String::from(
-            "Reading local network interfaces and target subnets. You can start scanning as soon as the list is ready.",
-        ),
-    }
-}
-
-fn scanning_chip_label(app_language: AppLanguage) -> &'static str {
-    match app_language {
-        AppLanguage::Chinese => "扫描进行中",
-        AppLanguage::English => "Scanning",
-    }
-}
-
-fn scanning_title(app_language: AppLanguage) -> &'static str {
-    match app_language {
-        AppLanguage::Chinese => "结果列表等待回填",
-        AppLanguage::English => "Waiting For Results",
-    }
-}
-
-fn scanning_description(app_language: AppLanguage) -> String {
-    match app_language {
-        AppLanguage::Chinese => {
-            String::from("扫描任务刚刚启动，正在建立目标列表并等待第一批结果返回。")
-        }
-        AppLanguage::English => String::from(
-            "The scan has just started. Building the target list and waiting for the first results.",
-        ),
-    }
-}
-
-fn scanning_progress_description(
-    app_language: AppLanguage,
-    scanned: usize,
-    total: usize,
-) -> String {
-    match app_language {
-        AppLanguage::Chinese => {
-            format!("当前扫描进度 {scanned}/{total}，发现的设备会在这里逐步回到列表。")
-        }
-        AppLanguage::English => format!(
-            "Progress {scanned}/{total}. Newly discovered devices will appear here as the scan continues."
-        ),
-    }
-}
-
-fn empty_results_chip_label(app_language: AppLanguage) -> &'static str {
-    match app_language {
-        AppLanguage::Chinese => "本轮未发现设备",
-        AppLanguage::English => "No Devices Found",
-    }
-}
-
-fn empty_results_title(app_language: AppLanguage) -> &'static str {
-    match app_language {
-        AppLanguage::Chinese => "列表保持为空",
-        AppLanguage::English => "The List Is Empty",
-    }
-}
-
-fn empty_results_description(app_language: AppLanguage) -> String {
-    match app_language {
-        AppLanguage::Chinese => {
-            String::from("当前网段没有发现开放 SSH 端口的设备，可以切换网卡或稍后重新扫描。")
-        }
-        AppLanguage::English => String::from(
-            "No devices with an open SSH port were found on this subnet. Try another interface or scan again later.",
-        ),
-    }
+fn localized_string(language: AppLanguage, chinese: &'static str, english: &'static str) -> String {
+    localized(language, chinese, english).to_owned()
 }
 
 fn status_badge_untested_label(app_language: AppLanguage) -> &'static str {
@@ -633,6 +739,7 @@ fn status_chip<'a, Message: 'a>(
             text(label)
                 .font(fonts::body())
                 .size(11)
+                .wrapping(iced::widget::text::Wrapping::None)
                 .style(move |_| theme::solid_text(tone)),
         ]
         .spacing(7)
@@ -659,6 +766,12 @@ fn status_chip<'a, Message: 'a>(
             })
     })
     .into()
+}
+
+#[derive(Debug, Clone, Copy)]
+enum PlaceholderVisual {
+    Glyph(Glyph),
+    RotatingRefresh(&'static str),
 }
 
 fn placeholder_visual_centered<'a, Message: 'a>(

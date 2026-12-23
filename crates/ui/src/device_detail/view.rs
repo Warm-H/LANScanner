@@ -1,7 +1,8 @@
-use iced::widget::{Space, button, column, container, opaque, row, stack, text};
+use iced::widget::{Space, button, column, container, opaque, row, stack, text, text_input};
 use iced::{Alignment, Element, Fill, Length, Theme, border};
 use ssh_core::scanner::{Device, DeviceIdentityKind};
 
+use crate::device_list::DeviceDiffTag;
 use crate::theme::{
     self, AppLanguage, colors, fonts,
     icons::{self, FrameSpec, Glyph},
@@ -13,6 +14,11 @@ where
 {
     pub device: &'a Device,
     pub status_text: String,
+    pub mac_address: Option<&'a str>,
+    pub note: &'a str,
+    pub diff: Option<DeviceDiffTag>,
+    pub on_note_input: Option<Box<dyn Fn(String) -> Message + 'a>>,
+    pub on_copy_ip: Option<Message>,
     pub active_launcher_key: Option<&'static str>,
     pub on_shell: Option<Message>,
     pub on_vscode: Option<Message>,
@@ -36,6 +42,7 @@ where
         progress: Option<(usize, usize)>,
     },
     EmptyResults,
+    FilteredEmpty,
     NoSelection,
     Selected(SelectedDetailState<'a, Message>),
 }
@@ -108,11 +115,20 @@ where
             .into()
         }
         DetailState::EmptyResults => centered_state(
-            DetailVisual::Glyph(Glyph::Search),
+            DetailVisual::Glyph(Glyph::Radar),
             DetailVisual::Glyph(Glyph::Search),
             detail_empty_results_eyebrow(app_language),
             detail_empty_results_title(app_language),
             detail_empty_results_description(app_language),
+            colors::rgb(0xEA, 0x58, 0x0C),
+            colors::rgba(0xEA, 0x58, 0x0C, 0.10),
+        ),
+        DetailState::FilteredEmpty => centered_state(
+            DetailVisual::Glyph(Glyph::Search),
+            DetailVisual::Glyph(Glyph::Search),
+            detail_filtered_empty_eyebrow(app_language),
+            detail_filtered_empty_title(app_language),
+            detail_filtered_empty_description(app_language),
             colors::rgb(0xEA, 0x58, 0x0C),
             colors::rgba(0xEA, 0x58, 0x0C, 0.10),
         ),
@@ -273,10 +289,35 @@ fn detail_empty_results_title(app_language: AppLanguage) -> &'static str {
 fn detail_empty_results_description(app_language: AppLanguage) -> String {
     match app_language {
         AppLanguage::Chinese => {
-            String::from("这个网段里暂时没有开放 SSH 端口的主机，可以更换网卡后重新扫描。")
+            String::from("这个网段里没有发现在线主机。请确认所选网卡是否为真实局域网接口，或稍后重新扫描。")
         }
         AppLanguage::English => String::from(
-            "No hosts with an open SSH port were found on this subnet. Switch networks and try again.",
+            "No online hosts were found on this subnet. Make sure you picked a real LAN interface, or scan again later.",
+        ),
+    }
+}
+
+fn detail_filtered_empty_eyebrow(app_language: AppLanguage) -> &'static str {
+    match app_language {
+        AppLanguage::Chinese => "筛选结果",
+        AppLanguage::English => "Filtered Results",
+    }
+}
+
+fn detail_filtered_empty_title(app_language: AppLanguage) -> &'static str {
+    match app_language {
+        AppLanguage::Chinese => "没有符合条件的设备",
+        AppLanguage::English => "No Matching Devices",
+    }
+}
+
+fn detail_filtered_empty_description(app_language: AppLanguage) -> String {
+    match app_language {
+        AppLanguage::Chinese => String::from(
+            "当前搜索或筛选条件隐藏了所有设备。可以调整关键字、切换筛选条件，或在“全部在线”中查看所有设备。",
+        ),
+        AppLanguage::English => String::from(
+            "The current search or filter hides every device. Adjust the keyword, switch the filter, or view all devices under \"All Online\".",
         ),
     }
 }
@@ -460,6 +501,11 @@ where
     let SelectedDetailState {
         device,
         status_text: _status_text,
+        mac_address,
+        note,
+        diff,
+        on_note_input,
+        on_copy_ip,
         active_launcher_key,
         on_shell,
         on_vscode,
@@ -544,49 +590,203 @@ where
             ),
         ),
     ]
-    .spacing(10)
+    .spacing(8)
     .width(Fill);
 
-    let quick_connect_section = column![
+    let mut header_copy = column![
         row![
-            device_icon(device.identity_kind, false),
-            column![
-                text(&device.name)
-                    .font(fonts::semibold())
-                    .size(16)
-                    .style(|theme: &Theme| theme::text_primary(theme)),
-                text(format!(
-                    "{} · {}",
-                    identity_kind_label(device.identity_kind, app_language),
-                    device.ip
-                ))
-                .size(13)
-                .style(|theme: &Theme| theme::text_muted(theme)),
-            ]
-            .spacing(4)
-            .width(Fill),
+            text(&device.name)
+                .font(fonts::semibold())
+                .size(15)
+                .style(|theme: &Theme| theme::text_primary(theme)),
+            diff
+                .map(|tag| detail_diff_badge(tag, app_language))
+                .unwrap_or_else(|| container(text("")).width(0).into()),
         ]
-        .spacing(12)
+        .spacing(6)
         .align_y(Alignment::Center)
         .width(Fill),
-        container(Space::new().width(Fill).height(1.0)).style(|theme: &Theme| {
-            let palette = colors::palette(theme);
-            container::Style::default().background(palette.border)
-        }),
-        launchers,
+        text(format!(
+            "{} · {}",
+            identity_kind_label(device.identity_kind, app_language),
+            device.ip
+        ))
+        .size(12)
+        .style(|theme: &Theme| theme::text_muted(theme)),
     ]
-    .spacing(14)
+    .spacing(3)
     .width(Fill);
+
+    if let Some(mac) = mac_address.filter(|value| !value.trim().is_empty()) {
+        header_copy = header_copy.push(
+            text(format!("MAC {mac}"))
+                .size(11)
+                .style(|theme: &Theme| theme::text_muted(theme)),
+        );
+    }
+
+    let header_row = row![
+        device_icon(device.identity_kind, false),
+        header_copy,
+        on_copy_ip
+            .map(|message| copy_ip_button(app_language, message))
+            .unwrap_or_else(|| container(text("")).width(0).into()),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center)
+    .width(Fill);
+
+    let mut quick_connect_section = column![header_row].spacing(10).width(Fill);
+
+    if let Some(on_note_input) = on_note_input {
+        let placeholder = match app_language {
+            AppLanguage::Chinese => "添加备注，例如：客厅树莓派",
+            AppLanguage::English => "Add a note, e.g. Living-room Raspberry Pi",
+        };
+        let input = text_input(placeholder, note)
+            .on_input(move |value| on_note_input(value))
+            .padding([8, 10])
+            .size(12)
+            .font(fonts::body())
+            .style(detail_input_style)
+            .width(Fill);
+
+        quick_connect_section = quick_connect_section.push(
+            row![
+                icons::centered(Glyph::Pencil, 16.0, 12.0, colors::rgb(0x8A, 0x93, 0xA1)),
+                input,
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .width(Fill),
+        );
+    }
+
+    quick_connect_section = quick_connect_section
+        .push(
+            container(Space::new().width(Fill).height(1.0)).style(|theme: &Theme| {
+                let palette = colors::palette(theme);
+                container::Style::default().background(palette.border)
+            }),
+        )
+        .push(launchers);
 
     container(quick_connect_section)
         .width(Length::Fixed(QUICK_CONNECT_PANEL_WIDTH))
         .padding(iced::Padding {
-            top: 20.0,
+            top: 16.0,
             right: 20.0,
-            bottom: 16.0,
+            bottom: 12.0,
             left: 20.0,
         })
         .into()
+}
+
+fn detail_diff_badge<'a, Message: 'a>(
+    tag: DeviceDiffTag,
+    app_language: AppLanguage,
+) -> Element<'a, Message> {
+    let (r, g, b) = match tag {
+        DeviceDiffTag::New => (0x16u8, 0xA3u8, 0x4Au8),
+        DeviceDiffTag::Changed => (0xD9u8, 0x77u8, 0x06u8),
+    };
+    let tone = colors::rgb(r, g, b);
+    container(
+        text(tag.label(app_language))
+            .font(fonts::semibold())
+            .size(10)
+            .style(move |_| theme::solid_text(tone)),
+    )
+    .padding([2, 6])
+    .style(move |_| {
+        container::Style::default()
+            .background(colors::rgba(r, g, b, 0.12))
+            .border(iced::Border {
+                color: colors::rgba(r, g, b, 0.34),
+                width: 1.0,
+                radius: border::radius(999),
+            })
+    })
+    .into()
+}
+
+fn copy_ip_button<'a, Message: 'a>(
+    app_language: AppLanguage,
+    on_press: Message,
+) -> Element<'a, Message>
+where
+    Message: Clone,
+{
+    let label = match app_language {
+        AppLanguage::Chinese => "复制 IP",
+        AppLanguage::English => "Copy IP",
+    };
+    button(
+        row![
+            icons::centered(Glyph::Copy, 14.0, 11.0, colors::rgb(0x4B, 0x55, 0x63)),
+            text(label).font(fonts::body()).size(11).style(|theme: &Theme| {
+                let palette = colors::palette(theme);
+                if palette.card == colors::DARK.card {
+                    theme::text_primary(theme)
+                } else {
+                    theme::solid_text(colors::rgb(0x4B, 0x55, 0x63))
+                }
+            }),
+        ]
+        .spacing(5)
+        .align_y(Alignment::Center),
+    )
+    .padding([6, 9])
+    .style(|theme: &Theme, status| {
+        let palette = colors::palette(theme);
+        let is_dark = palette.card == colors::DARK.card;
+        let (background, border_color) = match status {
+            button::Status::Hovered | button::Status::Pressed => (
+                colors::rgba(0x3B, 0x82, 0xF6, if is_dark { 0.14 } else { 0.08 }),
+                colors::rgba(0x3B, 0x82, 0xF6, 0.32),
+            ),
+            _ => (palette.input, palette.border),
+        };
+        button::Style {
+            snap: false,
+            background: Some(iced::Background::Color(background)),
+            text_color: palette.text,
+            border: iced::Border {
+                color: border_color,
+                width: 1.0,
+                radius: border::radius(8),
+            },
+            shadow: iced::Shadow::default(),
+        }
+    })
+    .on_press(on_press)
+    .into()
+}
+
+fn detail_input_style(theme: &Theme, status: text_input::Status) -> text_input::Style {
+    let palette = colors::palette(theme);
+    let is_dark = palette.card == colors::DARK.card;
+    let (background, border_color) = match status {
+        text_input::Status::Focused { .. } => (palette.card, palette.primary),
+        text_input::Status::Hovered => (
+            palette.input,
+            colors::rgba(0x3B, 0x82, 0xF6, if is_dark { 0.46 } else { 0.30 }),
+        ),
+        _ => (palette.input, palette.border),
+    };
+
+    text_input::Style {
+        background: iced::Background::Color(background),
+        border: iced::Border {
+            color: border_color,
+            width: 1.0,
+            radius: border::radius(10),
+        },
+        icon: palette.muted_text,
+        placeholder: colors::rgb(0x9C, 0xA3, 0xAF),
+        value: palette.text,
+        selection: colors::rgba(0x3B, 0x82, 0xF6, 0.16),
+    }
 }
 
 fn device_icon<'a, Message: 'a>(
@@ -814,7 +1014,7 @@ where
 
     button(content)
         .width(Fill)
-        .padding([13.0, 14.0])
+        .padding([9.0, 14.0])
         .style(move |theme: &Theme, status| {
             theme::styles::connect_button(theme, status, accent, connect_state)
         })

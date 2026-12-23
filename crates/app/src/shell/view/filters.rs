@@ -5,6 +5,7 @@ use ui::theme::{self, AppLanguage, colors};
 use crate::message::Message;
 
 use super::super::{ScanResultFilter, ShellApp};
+use super::toolbar::ssh_ready_count;
 
 pub(super) fn scan_result_filter_controls(app: &ShellApp) -> Element<'_, Message> {
     if !app.has_scanned {
@@ -14,20 +15,28 @@ pub(super) fn scan_result_filter_controls(app: &ShellApp) -> Element<'_, Message
             .into();
     }
 
+    let total = app.online_devices.len();
+    let ssh_ready = ssh_ready_count(app);
+    let all_label = match app.app_language {
+        AppLanguage::Chinese => format!("全部 {total}"),
+        AppLanguage::English => format!("All {total}"),
+    };
+    let ssh_label = format!("SSH {ssh_ready}");
+
     container(
         row![
             scan_result_filter_button(
-                localized(app.app_language, "全部在线", "All Online"),
+                all_label,
                 app.scan_result_filter == ScanResultFilter::AllOnline,
                 Message::ShowAllOnlineResults
             ),
             scan_result_filter_button(
-                localized(app.app_language, "SSH", "SSH"),
+                ssh_label,
                 app.scan_result_filter == ScanResultFilter::SshReady,
                 Message::ShowSshReadyResults
             ),
         ]
-        .spacing(6)
+        .spacing(4)
         .align_y(Alignment::Center),
     )
     .padding([3, 4])
@@ -45,13 +54,13 @@ pub(super) fn scan_result_filter_controls(app: &ShellApp) -> Element<'_, Message
 }
 
 fn scan_result_filter_button<'a>(
-    label: &'static str,
+    label: String,
     is_active: bool,
     message: Message,
 ) -> Element<'a, Message> {
     button(
         text(label)
-            .size(12)
+            .size(11)
             .font(ui::theme::fonts::semibold())
             .style(move |theme: &Theme| {
                 if is_active {
@@ -61,7 +70,7 @@ fn scan_result_filter_button<'a>(
                 }
             }),
     )
-    .padding([5, 14])
+    .padding([5, 11])
     .style(move |theme: &Theme, status| {
         let palette = colors::palette(theme);
         let is_dark = palette.card == colors::DARK.card;
@@ -98,11 +107,4 @@ fn scan_result_filter_button<'a>(
     })
     .on_press_maybe((!is_active).then_some(message))
     .into()
-}
-
-fn localized(language: AppLanguage, chinese: &'static str, english: &'static str) -> &'static str {
-    match language {
-        AppLanguage::Chinese => chinese,
-        AppLanguage::English => english,
-    }
 }

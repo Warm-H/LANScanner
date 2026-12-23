@@ -1,3 +1,5 @@
 mod view;
 
-pub use view::{PlaceholderState, placeholder, view};
+pub use view::{
+    DeviceDiffTag, DeviceRowMeta, PlaceholderState, placeholder, view,
+};

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use iced::Task;
 use ssh_core::credential::store::{self, AppConfig};
@@ -8,6 +8,7 @@ use ui::theme::{AppLanguage, ThemeMode};
 
 use crate::message::Message;
 use crate::visual_check::VisualCheckConfig;
+use crate::workspace_data;
 
 use super::{ScanResultFilter, ShellApp};
 
@@ -19,7 +20,23 @@ impl ShellApp {
         }
 
         let (config, credentials, selected_username, password) = Self::load_bootstrap_state();
-        let app = Self::new_state(config, credentials, selected_username, password);
+        let mut app = Self::new_state(config, credentials, selected_username, password);
+
+        let mut load_warnings = Vec::new();
+        match workspace_data::load_notes() {
+            Ok(notes) => app.device_notes = notes,
+            Err(error) => load_warnings.push(error),
+        }
+        match workspace_data::load_history() {
+            Ok(history) => app.history = history,
+            Err(error) => load_warnings.push(error),
+        }
+        if !load_warnings.is_empty() {
+            app.set_notice(super::Notice {
+                tone: super::NoticeTone::Warning,
+                message: load_warnings.join("；"),
+            });
+        }
 
         (app, Task::done(Message::RefreshNetworks))
     }
@@ -79,6 +96,19 @@ impl ShellApp {
             scan_auto_verify_enabled: false,
             scan_cancel_token: None,
             scan_task_handle: None,
+            scan_started_at: None,
+            scan_network_name: None,
+            scan_subnet: None,
+            scan_finished_at: None,
+            scan_duration_ms: None,
+            search_query: String::new(),
+            device_notes: BTreeMap::new(),
+            history: Vec::new(),
+            viewing_history: None,
+            live_snapshot: None,
+            comparison: None,
+            current_history_entry_id: None,
+            pending_history_finalize: false,
             verify_inflight_ips: HashSet::new(),
             verified_ips: HashSet::new(),
             verify_enqueued_count: 0,

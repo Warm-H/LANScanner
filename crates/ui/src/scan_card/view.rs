@@ -12,12 +12,16 @@ pub const CONTROL_SPACING: u16 = 12;
 pub const TITLE_ROW_HEIGHT: f32 = 40.0;
 pub const ACTION_BUTTON_HEIGHT: f32 = 44.0;
 const TITLE_TO_DROPDOWN_SPACING: f32 = 10.0;
+const FOOTER_SLOT_HEIGHT: f32 = 30.0;
+const PROGRESS_TRACK_WIDTH: f32 = 280.0;
 pub const CARD_HEIGHT: f32 = (CARD_PADDING as f32 * 2.0)
     + TITLE_ROW_HEIGHT
     + TITLE_TO_DROPDOWN_SPACING
     + crate::widgets::dropdown::TRIGGER_HEIGHT
     + CONTROL_SPACING as f32
-    + ACTION_BUTTON_HEIGHT;
+    + ACTION_BUTTON_HEIGHT
+    + CONTROL_SPACING as f32
+    + FOOTER_SLOT_HEIGHT;
 
 const HEADER_ICON_SLOT: f32 = 20.0;
 const HEADER_ICON_GLYPH: f32 = 16.0;
@@ -50,6 +54,10 @@ pub struct ScanCardProps<'a, Message> {
     pub spinner_frame: &'static str,
     pub on_refresh: Message,
     pub on_start_scan: Message,
+    /// Hint shown under the scan button (text, is_warning).
+    pub footer_hint: Option<(String, bool)>,
+    /// Scan progress as (scanned, total); shown as a slim bar while scanning.
+    pub scan_progress: Option<(usize, usize)>,
 }
 
 pub fn view<'a, Message>(props: ScanCardProps<'a, Message>) -> Element<'a, Message>
@@ -66,6 +74,8 @@ where
         spinner_frame,
         on_refresh,
         on_start_scan,
+        footer_hint,
+        scan_progress,
     } = props;
 
     let title_row = container(
@@ -105,9 +115,24 @@ where
     .style(move |theme: &Theme, status| scan_button_style(theme, status, is_scanning))
     .on_press_maybe(scan_enabled.then_some(on_start_scan));
 
+    let footer_content: Element<'a, Message> = if is_scanning {
+        match scan_progress {
+            Some((scanned, total)) if total > 0 => {
+                scan_progress_bar(app_language, scanned, total)
+            }
+            _ => footer_hint_text(app_language, is_scanning, footer_hint),
+        }
+    } else {
+        footer_hint_text(app_language, is_scanning, footer_hint)
+    };
+    let footer = container(footer_content)
+        .width(Fill)
+        .height(Length::Fixed(FOOTER_SLOT_HEIGHT))
+        .align_y(iced::alignment::Vertical::Center);
+
     let controls = column![
         title_row,
-        column![dropdown, scan_button].spacing(CONTROL_SPACING as f32)
+        column![dropdown, scan_button, footer].spacing(CONTROL_SPACING as f32)
     ]
     .spacing(TITLE_TO_DROPDOWN_SPACING);
 
@@ -116,6 +141,98 @@ where
         .padding(CARD_PADDING)
         .style(theme::styles::card)
         .into()
+}
+
+fn footer_hint_text<'a, Message: 'a>(
+    app_language: AppLanguage,
+    is_scanning: bool,
+    footer_hint: Option<(String, bool)>,
+) -> Element<'a, Message> {
+    if is_scanning {
+        return text(match app_language {
+            AppLanguage::Chinese => "正在扫描，可随时点击按钮停止并保留已发现的结果",
+            AppLanguage::English => "Scanning. You can stop at any time and keep discovered hosts",
+        })
+        .size(11)
+        .style(|theme: &Theme| theme::text_muted(theme))
+        .into();
+    }
+
+    match footer_hint {
+        Some((hint, is_warning)) => text(hint)
+            .size(11)
+            .line_height(1.3)
+            .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+            .style(move |theme: &Theme| {
+                if is_warning {
+                    theme::solid_text(colors::rgb(0xD9, 0x77, 0x06))
+                } else {
+                    theme::text_muted(theme)
+                }
+            })
+            .into(),
+        None => Space::new().width(0).height(0).into(),
+    }
+}
+
+fn scan_progress_bar<'a, Message: 'a>(
+    app_language: AppLanguage,
+    scanned: usize,
+    total: usize,
+) -> Element<'a, Message> {
+    let fraction = (scanned as f32 / total as f32).clamp(0.0, 1.0);
+    let filled_width = (PROGRESS_TRACK_WIDTH * fraction).max(if scanned > 0 { 8.0 } else { 0.0 });
+    let percent = (fraction * 100.0).round() as u32;
+    let label = match app_language {
+        AppLanguage::Chinese => format!("扫描进度 {scanned}/{total}"),
+        AppLanguage::English => format!("Scanning {scanned}/{total}"),
+    };
+    let bar = container(
+        row![
+            container(Space::new().width(Length::Fixed(filled_width)).height(6.0)).style(|_| {
+                container::Style::default()
+                    .background(colors::BRAND_BLUE)
+                    .border(iced::Border {
+                        color: colors::BRAND_BLUE,
+                        width: 0.0,
+                        radius: border::radius(999),
+                    })
+            }),
+            container(Space::new().width(Fill).height(6.0)),
+        ]
+        .spacing(0),
+    )
+    .width(Fill)
+    .height(Length::Fixed(6.0))
+    .clip(true)
+    .style(|theme: &Theme| {
+        let palette = colors::palette(theme);
+        container::Style::default()
+            .background(palette.input)
+            .border(iced::Border {
+                color: palette.border,
+                width: 0.0,
+                radius: border::radius(999),
+            })
+    });
+
+    column![
+        row![
+            text(label)
+                .size(11)
+                .style(|theme: &Theme| theme::text_muted(theme)),
+            Space::new().width(Fill),
+            text(format!("{percent}%"))
+                .size(11)
+                .font(fonts::semibold())
+                .style(|_| theme::solid_text(colors::rgb(0x25, 0x63, 0xEB))),
+        ]
+        .align_y(Alignment::Center),
+        bar,
+    ]
+    .spacing(6)
+    .width(Fill)
+    .into()
 }
 
 fn refresh_button<'a, Message>(

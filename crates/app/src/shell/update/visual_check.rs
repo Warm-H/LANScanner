@@ -12,6 +12,8 @@ use crate::visual_check::{
     VisualCheckConfig, VisualModalPreset, VisualScene, VisualScenePreset, scene_preset,
 };
 
+use crate::workspace_data::{self, HistoryDevice, ScanHistoryEntry};
+
 use super::super::{
     ActiveModal, DockerModalState, Notice, NoticeTone, ScanResultFilter, ShellApp,
     VisualCheckRuntime, VisualCheckStage,
@@ -241,13 +243,32 @@ fn apply_visual_scene_preset(app: &mut ShellApp, preset: VisualScenePreset) {
     app.verify_enqueued_count = 0;
     app.verify_completed_count = 0;
     app.online_evidence_by_ip.clear();
+    app.search_query.clear();
+    app.comparison = None;
+    app.viewing_history = None;
+    app.live_snapshot = None;
+    app.current_history_entry_id = None;
+    app.pending_history_finalize = false;
+    app.scan_started_at = None;
+    app.scan_finished_at = None;
+    app.scan_duration_ms = None;
+    app.scan_network_name = None;
+    app.scan_subnet = None;
+    app.history = Vec::new();
+    app.device_notes.clear();
+    // Sample devices represent a finished scan, so treat their SSH port as open.
+    let visual_ssh_status = if preset.has_scanned {
+        SshPortProbeStatus::Open
+    } else {
+        SshPortProbeStatus::Unchecked
+    };
     app.online_devices = preset
         .devices
         .iter()
         .cloned()
         .map(|device| LayeredScanDevice {
             device,
-            ssh_port_status: SshPortProbeStatus::Unchecked,
+            ssh_port_status: visual_ssh_status,
         })
         .collect();
     app.scan_result_filter = ScanResultFilter::AllOnline;
@@ -277,6 +298,10 @@ fn apply_visual_scene_preset(app: &mut ShellApp, preset: VisualScenePreset) {
     app.vnc_password = preset.vnc_password;
     app.scan_result_filter = app.preferred_scan_result_filter();
     app.rebuild_visible_devices_from_online();
+
+    if preset.has_scanned && !preset.is_scanning {
+        seed_visual_check_context(app);
+    }
 
     app.is_verifying = preset.is_verifying;
     app.is_connecting = false;
@@ -308,6 +333,7 @@ fn apply_visual_scene_preset(app: &mut ShellApp, preset: VisualScenePreset) {
                 .or_else(|| containers.first().map(|container| container.id.clone())),
             containers,
         })),
+        VisualModalPreset::History => Some(ActiveModal::ScanHistory),
     };
     app.editing_credential_username = preset
         .editing_credential_username
@@ -319,6 +345,105 @@ fn apply_visual_scene_preset(app: &mut ShellApp, preset: VisualScenePreset) {
     app.user_dropdown_open =
         preset.user_dropdown_open && app.active_modal.is_none() && !app.credentials.is_empty();
     app.spinner_phase = 0;
+}
+
+/// Seeds deterministic comparison data and sample history so visual checks can
+/// exercise the diff badges, meta line and history modal without a live scan.
+fn seed_visual_check_context(app: &mut ShellApp) {
+    let now = workspace_data::now_unix();
+    let network = app.selected_network().cloned();
+    let network_id = network
+        .as_ref()
+        .map(|item| item.id.clone())
+        .unwrap_or_default();
+    let network_name = network
+        .as_ref()
+        .map(|item| item.name.clone())
+        .unwrap_or_default();
+    let subnet = network
+        .as_ref()
+        .map(|item| item.ip_range.clone())
+        .unwrap_or_default();
+
+    let current_devices = app
+        .online_devices
+        .iter()
+        .map(|layered| workspace_data::history_device_from_layered(layered, None))
+        .collect::<Vec<_>>();
+    if current_devices.is_empty() {
+        return;
+    }
+
+    let mut previous_devices = current_devices.clone();
+    if previous_devices.len() > 1 {
+        previous_devices.remove(previous_devices.len() - 1);
+    }
+    if let Some(first) = previous_devices.first_mut() {
+        first.ssh_status = String::from("closed");
+        first.verify_status = String::from("untested");
+    }
+    previous_devices.push(HistoryDevice {
+        ip: String::from("192.168.31.99"),
+        name: String::from("NAS (offline)"),
+        mac_address: Some(String::from("00:11:32:AA:BB:CC")),
+        identity_kind: String::from("computer"),
+        device_type: String::from("server"),
+        ssh_status: String::from("closed"),
+        verify_status: String::from("untested"),
+    });
+
+    let previous_entry = ScanHistoryEntry {
+        id: String::from("visual-previous"),
+        scanned_at: now - 3600,
+        duration_ms: 2140,
+        network_id: network_id.clone(),
+        network_name: network_name.clone(),
+        subnet: subnet.clone(),
+        devices: previous_devices.clone(),
+    };
+    let current_entry = ScanHistoryEntry {
+        id: String::from("visual-current"),
+        scanned_at: now,
+        duration_ms: 1840,
+        network_id: network_id.clone(),
+        network_name: network_name.clone(),
+        subnet: subnet.clone(),
+        devices: current_devices.clone(),
+    };
+    let mut older_devices = previous_devices.clone();
+    if older_devices.len() > 2 {
+        older_devices.truncate(older_devices.len() - 1);
+    }
+    let older_entry = ScanHistoryEntry {
+        id: String::from("visual-older"),
+        scanned_at: now - 86_400,
+        duration_ms: 2530,
+        network_id,
+        network_name,
+        subnet,
+        devices: older_devices,
+    };
+
+    app.comparison = Some(workspace_data::compute_comparison(
+        &previous_entry,
+        &current_devices,
+    ));
+    app.scan_finished_at = Some(now);
+    app.scan_duration_ms = Some(1840);
+    app.scan_network_name = network.as_ref().map(|item| item.name.clone());
+    app.scan_subnet = network.as_ref().map(|item| item.ip_range.clone());
+    app.current_history_entry_id = Some(current_entry.id.clone());
+    app.history = vec![current_entry, previous_entry, older_entry];
+
+    if let Some(first) = app.online_devices.first() {
+        app.device_notes.insert(
+            first.device.ip.clone(),
+            match app.app_language {
+                ui::theme::AppLanguage::Chinese => String::from("客厅树莓派（示例备注）"),
+                ui::theme::AppLanguage::English => String::from("Living-room Raspberry Pi (demo note)"),
+            },
+        );
+    }
 }
 
 fn write_screenshot_png(screenshot: &window::Screenshot, output_path: &Path) -> Result<(), String> {

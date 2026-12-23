@@ -9,8 +9,8 @@ use crate::theme::{
 
 pub const TRIGGER_HEIGHT: f32 = 46.0;
 pub const MENU_GAP: f32 = 8.0;
-pub const MENU_MAX_HEIGHT: f32 = 196.0;
-const MENU_ITEM_ESTIMATED_HEIGHT: f32 = 50.0;
+pub const MENU_MAX_HEIGHT: f32 = 232.0;
+const MENU_ITEM_ESTIMATED_HEIGHT: f32 = 62.0;
 const MENU_VERTICAL_PADDING: f32 = 8.0;
 const MENU_SURFACE_PADDING: f32 = 6.0;
 const MENU_SECTION_HEIGHT: f32 = 31.0;
@@ -556,7 +556,7 @@ fn footer_label(placeholder: DropdownPlaceholder<'_>) -> String {
 }
 
 fn summarize_trigger_title(title: &str, details: &[String]) -> Option<String> {
-    details
+    let detail = details
         .iter()
         .find(|detail| detail_kind(detail) == Some(DetailKind::Interface))
         .or_else(|| {
@@ -564,8 +564,15 @@ fn summarize_trigger_title(title: &str, details: &[String]) -> Option<String> {
                 .iter()
                 .find(|detail| detail_kind(detail) == Some(DetailKind::Subnet))
         })
-        .or_else(|| details.first())
-        .map(|detail| format!("{title} ({})", strip_detail_prefix(detail)))
+        .or_else(|| details.first())?;
+    let compact = format!("{title} ({})", strip_detail_prefix(detail));
+    // Keep the trigger readable: fall back to the plain network name when the
+    // combined label would be clipped by the narrow card width.
+    if compact.chars().count() <= 24 {
+        Some(compact)
+    } else {
+        Some(title.trim().to_owned())
+    }
 }
 
 fn option_visible_details(details: &[String]) -> Vec<String> {
@@ -583,6 +590,14 @@ fn option_visible_details(details: &[String]) -> Vec<String> {
         .map(|detail| strip_detail_prefix(detail));
 
     if subnet.is_some() || kind.is_some() {
+        if let (Some(subnet), Some(kind), None) =
+            (subnet.as_deref(), kind.as_deref(), iface.as_deref())
+        {
+            // Network entries carry subnet + adapter kind; keep them on one line so
+            // more options stay visible without scrolling.
+            return vec![format!("{subnet} · {kind}")];
+        }
+
         let mut visible = Vec::new();
 
         if let Some(kind) = kind {
@@ -590,13 +605,12 @@ fn option_visible_details(details: &[String]) -> Vec<String> {
         }
 
         if let Some(subnet) = subnet {
-            visible.push(subnet);
-        }
-
-        if visible.len() < 2 {
-            if let Some(iface) = iface {
-                visible.push(iface);
+            match iface {
+                Some(iface) => visible.push(format!("{subnet} · {iface}")),
+                None => visible.push(subnet),
             }
+        } else if let Some(iface) = iface {
+            visible.push(iface);
         }
 
         return visible;

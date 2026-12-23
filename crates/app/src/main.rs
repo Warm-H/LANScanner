@@ -7,6 +7,7 @@ mod app;
 mod cli;
 mod message;
 mod visual_check;
+mod workspace_data;
 
 use app::ShellApp;
 use cli::LaunchMode;

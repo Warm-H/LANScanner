@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 mod bootstrap;
+mod network_meta;
 mod notice;
 mod selectors;
 mod state;
@@ -79,6 +80,8 @@ pub(crate) mod update {
     mod connect_impl;
     #[path = "credential.rs"]
     mod credential_impl;
+    #[path = "library.rs"]
+    mod library_impl;
     #[path = "modal.rs"]
     mod modal_impl;
     #[path = "network.rs"]
@@ -494,6 +497,88 @@ pub(crate) mod update {
         pub(in super::super) fn cancel_scan_runtime(app: &mut super::super::ShellApp) {
             super::scan_impl::cancel_scan_runtime(app);
         }
+
+        pub(in super::super) fn clear_scan_results(app: &mut super::super::ShellApp) {
+            super::scan_impl::clear_scan_results(app);
+        }
+
+        pub(in super::super) fn capture_live_snapshot(
+            app: &super::super::ShellApp,
+        ) -> super::super::state::LiveSnapshot {
+            super::scan_impl::capture_live_snapshot(app)
+        }
+
+        pub(in super::super) fn exit_history_view(app: &mut super::super::ShellApp) {
+            super::scan_impl::exit_history_view(app);
+        }
+    }
+
+    pub(crate) mod library {
+        pub(in super::super) fn handle_open_history_modal(
+            app: &mut super::super::ShellApp,
+        ) -> iced::Task<crate::message::Message> {
+            super::library_impl::handle_open_history_modal(app)
+        }
+
+        pub(in super::super) fn handle_close_history_modal(
+            app: &mut super::super::ShellApp,
+        ) -> iced::Task<crate::message::Message> {
+            super::library_impl::handle_close_history_modal(app)
+        }
+
+        pub(in super::super) fn handle_view_history_entry(
+            app: &mut super::super::ShellApp,
+            entry_id: String,
+        ) -> iced::Task<crate::message::Message> {
+            super::library_impl::handle_view_history_entry(app, entry_id)
+        }
+
+        pub(in super::super) fn handle_exit_history_view(
+            app: &mut super::super::ShellApp,
+        ) -> iced::Task<crate::message::Message> {
+            super::library_impl::handle_exit_history_view(app)
+        }
+
+        pub(in super::super) fn handle_delete_history_entry(
+            app: &mut super::super::ShellApp,
+            entry_id: String,
+        ) -> iced::Task<crate::message::Message> {
+            super::library_impl::handle_delete_history_entry(app, entry_id)
+        }
+
+        pub(in super::super) fn handle_export_results(
+            app: &mut super::super::ShellApp,
+        ) -> iced::Task<crate::message::Message> {
+            super::library_impl::handle_export_results(app)
+        }
+
+        pub(in super::super) fn handle_set_search_query(
+            app: &mut super::super::ShellApp,
+            query: String,
+        ) -> iced::Task<crate::message::Message> {
+            super::library_impl::handle_set_search_query(app, query)
+        }
+
+        pub(in super::super) fn handle_clear_search(
+            app: &mut super::super::ShellApp,
+        ) -> iced::Task<crate::message::Message> {
+            super::library_impl::handle_clear_search(app)
+        }
+
+        pub(in super::super) fn handle_set_device_note(
+            app: &mut super::super::ShellApp,
+            ip: String,
+            note: String,
+        ) -> iced::Task<crate::message::Message> {
+            super::library_impl::handle_set_device_note(app, ip, note)
+        }
+
+        pub(in super::super) fn handle_copy_device_ip(
+            app: &mut super::super::ShellApp,
+            ip: String,
+        ) -> iced::Task<crate::message::Message> {
+            super::library_impl::handle_copy_device_ip(app, ip)
+        }
     }
 
     pub(crate) mod visual_check {
@@ -612,6 +697,7 @@ pub(crate) mod view {
     #[path = "layout.rs"]
     mod layout_impl;
     pub(super) mod resize_overlay;
+    pub(super) mod toolbar;
 
     pub(super) fn view(app: &super::ShellApp) -> iced::Element<'_, crate::message::Message> {
         layout_impl::view(app)
@@ -663,6 +749,22 @@ impl ShellApp {
                 Task::none()
             }
             Message::OpenCredModal => update::modal::handle_open_cred_modal(self),
+            Message::OpenHistoryModal => update::library::handle_open_history_modal(self),
+            Message::CloseHistoryModal => update::library::handle_close_history_modal(self),
+            Message::ViewHistoryEntry(entry_id) => {
+                update::library::handle_view_history_entry(self, entry_id)
+            }
+            Message::ExitHistoryView => update::library::handle_exit_history_view(self),
+            Message::DeleteHistoryEntry(entry_id) => {
+                update::library::handle_delete_history_entry(self, entry_id)
+            }
+            Message::ExportResults => update::library::handle_export_results(self),
+            Message::SetSearchQuery(query) => update::library::handle_set_search_query(self, query),
+            Message::ClearSearch => update::library::handle_clear_search(self),
+            Message::SetDeviceNote { ip, note } => {
+                update::library::handle_set_device_note(self, ip, note)
+            }
+            Message::CopyDeviceIp(ip) => update::library::handle_copy_device_ip(self, ip),
             Message::WindowReady(window_id) => update::window::handle_window_ready(self, window_id),
             Message::LinuxWindowRuntimeResolved(runtime) => {
                 update::window::handle_linux_window_runtime_resolved(self, runtime)

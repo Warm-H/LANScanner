@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 
 use iced::task::Handle;
@@ -11,11 +11,31 @@ use tokio_util::sync::CancellationToken;
 use ui::theme::{AppLanguage, ThemeMode};
 
 use crate::visual_check::VisualScene;
+use crate::workspace_data::{ScanComparison, ScanHistoryEntry};
 
 pub(super) enum ActiveModal {
     HelpGuide,
     CredentialManagement,
     DockerSelect(DockerModalState),
+    ScanHistory,
+}
+
+/// Snapshot of the live results that is temporarily replaced while the user
+/// inspects a historical scan record.
+#[derive(Debug, Clone)]
+pub(super) struct LiveSnapshot {
+    pub(super) online_devices: Vec<LayeredScanDevice>,
+    pub(super) online_evidence_by_ip: HashMap<String, NeighborEvidence>,
+    pub(super) has_scanned: bool,
+    pub(super) scan_result_filter: ScanResultFilter,
+    pub(super) selected_device_id: Option<String>,
+    pub(super) comparison: Option<ScanComparison>,
+    pub(super) last_scan_at: Option<i64>,
+    pub(super) last_scan_duration_ms: Option<u64>,
+    pub(super) current_history_entry_id: Option<String>,
+    pub(super) pending_history_finalize: bool,
+    pub(super) scan_network_name: Option<String>,
+    pub(super) scan_subnet: Option<String>,
 }
 
 pub(super) struct DockerModalState {
@@ -230,6 +250,19 @@ pub struct ShellApp {
     pub(super) scan_auto_verify_enabled: bool,
     pub(super) scan_cancel_token: Option<CancellationToken>,
     pub(super) scan_task_handle: Option<Handle>,
+    pub(super) scan_started_at: Option<i64>,
+    pub(super) scan_network_name: Option<String>,
+    pub(super) scan_subnet: Option<String>,
+    pub(super) scan_finished_at: Option<i64>,
+    pub(super) scan_duration_ms: Option<u64>,
+    pub(super) search_query: String,
+    pub(super) device_notes: BTreeMap<String, String>,
+    pub(super) history: Vec<ScanHistoryEntry>,
+    pub(super) viewing_history: Option<ScanHistoryEntry>,
+    pub(super) live_snapshot: Option<LiveSnapshot>,
+    pub(super) comparison: Option<ScanComparison>,
+    pub(super) current_history_entry_id: Option<String>,
+    pub(super) pending_history_finalize: bool,
     pub(super) verify_inflight_ips: HashSet<String>,
     pub(super) verified_ips: HashSet<String>,
     pub(super) verify_enqueued_count: usize,

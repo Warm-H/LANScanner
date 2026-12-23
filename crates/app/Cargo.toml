@@ -13,8 +13,11 @@ path = "src/main.rs"
 
 [dependencies]
 iced.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 platform = { path = "../platform", package = "lanscanner-platform" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 ssh_core = { path = "../core", package = "lanscanner-core" }
 tokio.workspace = true
 tokio-util.workspace = true
