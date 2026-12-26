@@ -6,6 +6,7 @@ use ssh_core::credential::store::ToolKind;
 use ssh_core::docker::Container;
 use ssh_core::network::NetworkInterface;
 use ssh_core::scanner::{DeviceStatus, LayeredScanDevice, NeighborEvidence, TcpProbeReport};
+use ssh_core::ssh::auth::VerifyCredentialPair;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectNoticeTone {
@@ -38,6 +39,10 @@ pub enum Message {
     NetworksRefreshed(Vec<NetworkInterface>),
     SelectNetwork(String),
     StartScan,
+    SetScanTarget(String),
+    SetScanPorts(String),
+    SetScanConcurrency(String),
+    ToggleLogPanel,
     ScanProgress {
         session_id: u64,
         scanned: usize,
@@ -57,6 +62,7 @@ pub enum Message {
     ScanSshProbeFinished {
         session_id: u64,
         report: TcpProbeReport,
+        elapsed_ms: u64,
     },
     CancelScan,
     SelectDevice(String),
@@ -70,6 +76,8 @@ pub enum Message {
     SetPassword(String),
     ShowAllOnlineResults,
     ShowSshReadyResults,
+    ShowVerifiedResults,
+    ShowFailedResults,
     ToggleVnc,
     SetVncUser(String),
     SetVncPassword(String),
@@ -100,6 +108,7 @@ pub enum Message {
         session_id: u64,
         ip: String,
         status: DeviceStatus,
+        credential: Option<VerifyCredentialPair>,
     },
     VerifyComplete {
         session_id: u64,

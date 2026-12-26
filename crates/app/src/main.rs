@@ -47,7 +47,7 @@ fn main() -> iced::Result {
             let window_settings = {
                 let mut s = platform::window::settings();
                 if config.needs_large_window() {
-                    s.size = Size::new(1050.0, 1100.0);
+                    s.size = Size::new(1180.0, 1120.0);
                 }
                 s
             };

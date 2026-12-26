@@ -1,52 +1,57 @@
 use iced::widget::{Space, button, column, container, mouse_area, row, text};
-use iced::{Alignment, Element, Fill, Font, Length, Padding, Theme, alignment::Horizontal};
+use iced::{Alignment, Element, Fill, Length, Padding, Theme};
 use platform::window::WindowAction;
 
 use crate::theme::{
     self, AppLanguage, ThemeMode, colors, fonts,
-    icons::{self, FrameSpec, Glyph},
+    icons::{self, Glyph},
 };
 
-const TITLEBAR_HEIGHT: u32 = 54;
-const TITLE_TEXT_SIZE: u32 = 16;
-const TITLE_ROW_SPACING: f32 = 8.0;
-const TITLEBAR_TOOL_SPACING: f32 = icons::TITLEBAR_BUTTON_SPACING + 1.0;
-const TITLEBAR_CONTROL_SPACING: f32 = icons::TITLEBAR_BUTTON_SPACING - 1.0;
-const TITLEBAR_HORIZONTAL_PADDING: f32 = 20.0;
-const TITLEBAR_SIDE_SAFE_INSET: f32 = 0.0;
-const TITLEBAR_SIDE_WIDTH: f32 = icons::TITLEBAR_BUTTON_GROUP_WIDTH - 6.0;
-const TITLEBAR_TOOL_BUTTON_EDGE: f32 = icons::TITLEBAR_TOOL_BUTTON_EDGE;
-const TITLEBAR_TOOL_GLYPH: f32 = 18.0;
-const TITLEBAR_CONTROL_BUTTON_EDGE: f32 = icons::TITLEBAR_CONTROL_BUTTON_EDGE;
-const TITLEBAR_CONTROL_GLYPH: f32 = 16.0;
-const TITLEBAR_MAXIMIZE_GLYPH: f32 = 14.0;
-const TITLEBAR_LOGO_EDGE: f32 = icons::TITLEBAR_LOGO_SLOT - 1.0;
-const TITLEBAR_LOGO_GLYPH: f32 = icons::TITLEBAR_LOGO_GLYPH;
-const TITLEBAR_LOGO_RADIUS: f32 = 9.0;
-#[cfg(target_os = "linux")]
-const TITLEBAR_LOGO_CUSTOM_GLYPH_OFFSET_X: f32 = TITLEBAR_LOGO_GLYPH * (1.5 / 24.0);
-#[cfg(not(target_os = "linux"))]
-const TITLEBAR_LOGO_CUSTOM_GLYPH_OFFSET_X: f32 = 0.0;
-const TITLEBAR_DIVIDER_HEIGHT: f32 = 1.0;
-const MACOS_TITLEBAR_HEIGHT: u32 = TITLEBAR_HEIGHT;
-const MACOS_TRAFFIC_LIGHTS_RESERVED_WIDTH: f32 = 88.0;
-const MACOS_SIDE_WIDTH: f32 = TITLEBAR_SIDE_WIDTH;
-const MACOS_TITLEBAR_TOP_PADDING: f32 = 0.0;
-const MACOS_TITLEBAR_BOTTOM_PADDING: f32 = 4.0;
+const BAR_HEIGHT: u32 = 42;
+const BAR_DIVIDER_HEIGHT: f32 = 1.0;
+const LOGO_EDGE: f32 = 24.0;
+const LOGO_RADIUS: f32 = 7.0;
+const LOGO_GLYPH: f32 = 12.0;
+const STATUS_DOT: f32 = 6.0;
+const TOOL_BUTTON_W: f32 = 30.0;
+const TOOL_BUTTON_H: f32 = 28.0;
+const TOOL_GLYPH: f32 = 15.0;
+const CONTROL_BUTTON_W: f32 = 34.0;
+const CONTROL_BUTTON_H: f32 = 28.0;
+const CONTROL_GLYPH: f32 = 14.0;
+const MACOS_TRAFFIC_LIGHTS_RESERVED_WIDTH: f32 = 82.0;
 
-#[derive(Clone, Copy)]
-enum ButtonRole {
-    Tool,
-    Control,
-    Close,
+fn bar_bg(theme: &Theme) -> iced::Color {
+    if theme_mode_is_dark(theme) {
+        colors::rgb(0x07, 0x0B, 0x12)
+    } else {
+        colors::rgb(0x0E, 0x15, 0x25)
+    }
+}
+
+fn theme_mode_is_dark(theme: &Theme) -> bool {
+    colors::palette(theme).card == colors::DARK.card
+}
+
+fn bar_text(theme: &Theme) -> iced::Color {
+    if theme_mode_is_dark(theme) {
+        colors::rgb(0xF1, 0xF5, 0xF9)
+    } else {
+        colors::rgb(0xF8, 0xFA, 0xFC)
+    }
+}
+
+fn bar_muted() -> iced::Color {
+    colors::rgb(0x94, 0xA3, 0xB8)
 }
 
 pub fn view<'a, Message>(
     theme_mode: ThemeMode,
     app_language: AppLanguage,
     is_maximized: bool,
+    status_label: &'a str,
+    status_busy: bool,
     on_toggle_theme: Message,
-    on_help: Message,
     on_toggle_language: Message,
     on_window_action: impl Fn(WindowAction) -> Message + Copy + 'a,
     radius: f32,
@@ -54,70 +59,88 @@ pub fn view<'a, Message>(
 where
     Message: Clone + 'a,
 {
-    let left_tools = side_slot(
-        tool_buttons(
-            theme_mode,
-            app_language,
-            on_toggle_theme,
-            on_help,
-            on_toggle_language,
-        ),
-        false,
-    );
+    let drag_zone = mouse_area(
+        container(
+            row![
+                brand_cluster(status_label, status_busy),
+                Space::new().width(Fill),
+            ]
+            .align_y(Alignment::Center)
+            .height(Fill),
+        )
+        .width(Fill)
+        .height(Fill)
+        .padding(Padding {
+            top: 0.0,
+            right: 0.0,
+            bottom: 0.0,
+            left: 12.0,
+        })
+        .align_y(iced::alignment::Vertical::Center),
+    )
+    .on_press(on_window_action(WindowAction::Drag));
 
-    let center_drag_zone = brand_drag_zone(on_window_action, TITLEBAR_LOGO_CUSTOM_GLYPH_OFFSET_X);
-
-    let right_controls = side_slot(
+    let right_controls = container(
         row![
-            icon_button(
+            tool_button(
                 theme_mode,
+                language_toggle_glyph(app_language),
+                on_toggle_language,
+            ),
+            tool_button(
+                theme_mode,
+                theme_toggle_glyph(theme_mode),
+                on_toggle_theme,
+            ),
+            container(Space::new().width(1.0).height(16.0)).style(|_| {
+                container::Style::default().background(colors::rgba(0xFF, 0xFF, 0xFF, 0.10))
+            }),
+            control_button(
                 Glyph::Minimize,
                 on_window_action(WindowAction::Minimize),
-                ButtonRole::Control,
+                ControlKind::Normal,
             ),
-            icon_button(
-                theme_mode,
+            control_button(
                 if is_maximized {
                     Glyph::Restore
                 } else {
                     Glyph::Maximize
                 },
                 on_window_action(WindowAction::ToggleMaximize),
-                ButtonRole::Control,
+                ControlKind::Normal,
             ),
-            icon_button(
-                theme_mode,
+            control_button(
                 Glyph::Close,
                 on_window_action(WindowAction::Close),
-                ButtonRole::Close,
+                ControlKind::Close,
             ),
         ]
-        .spacing(TITLEBAR_CONTROL_SPACING)
-        .align_y(Alignment::Center)
-        .into(),
-        true,
-    );
+        .spacing(2)
+        .align_y(Alignment::Center),
+    )
+    .padding(Padding {
+        top: 0.0,
+        right: 8.0,
+        bottom: 0.0,
+        left: 0.0,
+    });
 
-    titlebar_shell(
-        left_tools,
-        center_drag_zone,
-        right_controls,
+    bar_shell(
+        row![drag_zone, right_controls]
+            .align_y(Alignment::Center)
+            .height(Fill)
+            .into(),
         radius,
-        TITLEBAR_HEIGHT,
-        Padding {
-            top: 0.0,
-            right: TITLEBAR_HORIZONTAL_PADDING,
-            bottom: 0.0,
-            left: TITLEBAR_HORIZONTAL_PADDING,
-        },
+        BAR_HEIGHT,
     )
 }
 
 pub fn macos_overlay_view<'a, Message>(
     theme_mode: ThemeMode,
     app_language: AppLanguage,
+    status_label: &'a str,
+    status_busy: bool,
     on_toggle_theme: Message,
-    on_help: Message,
     on_toggle_language: Message,
     on_window_action: impl Fn(WindowAction) -> Message + Copy + 'a,
     radius: f32,
@@ -125,269 +148,253 @@ pub fn macos_overlay_view<'a, Message>(
 where
     Message: Clone + 'a,
 {
-    let leading_traffic_lights_reserve = side_slot_width(
-        Space::new()
-            .width(Length::Fixed(MACOS_TRAFFIC_LIGHTS_RESERVED_WIDTH))
-            .height(Length::Shrink)
+    let drag_zone = mouse_area(
+        container(
+            row![
+                Space::new().width(Length::Fixed(MACOS_TRAFFIC_LIGHTS_RESERVED_WIDTH)),
+                brand_cluster(status_label, status_busy),
+            ]
+            .align_y(Alignment::Center)
+            .width(Fill)
+            .height(Fill),
+        )
+        .width(Fill)
+        .height(Fill)
+        .padding(Padding {
+            top: 0.0,
+            right: 0.0,
+            bottom: 0.0,
+            left: 12.0,
+        })
+        .align_y(iced::alignment::Vertical::Center),
+    )
+    .on_press(on_window_action(WindowAction::Drag));
+
+    let right_tools = container(
+        row![
+            tool_button(
+                theme_mode,
+                language_toggle_glyph(app_language),
+                on_toggle_language,
+            ),
+            tool_button(
+                theme_mode,
+                theme_toggle_glyph(theme_mode),
+                on_toggle_theme,
+            ),
+        ]
+        .spacing(2)
+        .align_y(Alignment::Center),
+    )
+    .padding(Padding {
+        top: 0.0,
+        right: 8.0,
+        bottom: 0.0,
+        left: 0.0,
+    });
+
+    bar_shell(
+        row![drag_zone, right_tools]
+            .align_y(Alignment::Center)
+            .height(Fill)
             .into(),
-        false,
-        MACOS_SIDE_WIDTH,
-    );
-
-    let center_drag_zone = brand_drag_zone(on_window_action, 0.0);
-
-    let trailing_tools = side_slot_width(
-        tool_buttons(
-            theme_mode,
-            app_language,
-            on_toggle_theme,
-            on_help,
-            on_toggle_language,
-        ),
-        true,
-        MACOS_SIDE_WIDTH,
-    );
-
-    titlebar_shell(
-        leading_traffic_lights_reserve,
-        center_drag_zone,
-        trailing_tools,
         radius,
-        MACOS_TITLEBAR_HEIGHT,
-        Padding {
-            top: MACOS_TITLEBAR_TOP_PADDING,
-            right: TITLEBAR_HORIZONTAL_PADDING,
-            bottom: MACOS_TITLEBAR_BOTTOM_PADDING,
-            left: TITLEBAR_HORIZONTAL_PADDING,
-        },
+        BAR_HEIGHT,
     )
 }
 
-fn logo<'a, Message: 'a>(icon_offset_x: f32) -> Element<'a, Message> {
-    let logo_spec = FrameSpec {
-        width: TITLEBAR_LOGO_EDGE,
-        height: TITLEBAR_LOGO_EDGE,
-        icon_size: TITLEBAR_LOGO_GLYPH,
-        tone: iced::Color::WHITE,
-        background: colors::BRAND_BLUE,
-        border_color: colors::BRAND_BLUE,
-        radius: TITLEBAR_LOGO_RADIUS,
-    };
-
-    container(icons::titlebar_framed_with_icon_offset(
-        Glyph::Radar,
-        logo_spec,
-        icon_offset_x,
-    ))
-    .width(TITLEBAR_LOGO_EDGE)
-    .height(TITLEBAR_LOGO_EDGE)
-    .center_x(Length::Fixed(TITLEBAR_LOGO_EDGE))
-    .center_y(Length::Fixed(TITLEBAR_LOGO_EDGE))
-    .into()
-}
-
-fn title_font() -> Font {
-    fonts::semibold()
-}
-
-fn tool_buttons<'a, Message>(
-    theme_mode: ThemeMode,
-    app_language: AppLanguage,
-    on_toggle_theme: Message,
-    on_help: Message,
-    on_toggle_language: Message,
-) -> Element<'a, Message>
-where
-    Message: Clone + 'a,
-{
-    let theme_icon = theme_toggle_glyph(theme_mode);
-    let language_icon = language_toggle_glyph(app_language);
-
+fn brand_cluster<'a, Message: 'a>(
+    status_label: &'a str,
+    status_busy: bool,
+) -> Element<'a, Message> {
     row![
-        icon_button(theme_mode, theme_icon, on_toggle_theme, ButtonRole::Tool),
-        icon_button(theme_mode, Glyph::Help, on_help, ButtonRole::Tool),
-        icon_button(
-            theme_mode,
-            language_icon,
-            on_toggle_language,
-            ButtonRole::Tool,
-        ),
+        logo(),
+        text("LANScanner")
+            .font(fonts::semibold())
+            .size(13)
+            .style(|theme: &Theme| theme::solid_text(bar_text(theme))),
+        Space::new().width(2),
+        status_pill(status_label, status_busy),
     ]
-    .spacing(TITLEBAR_TOOL_SPACING)
+    .spacing(8)
     .align_y(Alignment::Center)
     .into()
 }
 
-fn brand_drag_zone<'a, Message>(
-    on_window_action: impl Fn(WindowAction) -> Message + Copy + 'a,
-    logo_icon_offset_x: f32,
-) -> Element<'a, Message>
-where
-    Message: Clone + 'a,
-{
-    mouse_area(
-        container(
-            row![
-                logo(logo_icon_offset_x),
-                text("LANScanner")
-                    .font(title_font())
-                    .size(TITLE_TEXT_SIZE)
-                    .style(|theme: &Theme| theme::text_primary(theme)),
-            ]
-            .spacing(TITLE_ROW_SPACING)
-            .align_y(Alignment::Center),
+fn logo<'a, Message: 'a>() -> Element<'a, Message> {
+    let gradient = iced::gradient::Linear::new(0.9_f32)
+        .add_stop(0.0, colors::rgb(0x34, 0xD3, 0x99))
+        .add_stop(1.0, colors::rgb(0x05, 0x96, 0x69));
+    container(icons::glyph(Glyph::Terminal, LOGO_GLYPH, iced::Color::WHITE))
+        .width(LOGO_EDGE)
+        .height(LOGO_EDGE)
+        .center_x(Length::Fixed(LOGO_EDGE))
+        .center_y(Length::Fixed(LOGO_EDGE))
+        .style(move |_theme: &Theme| {
+            container::Style::default()
+                .background(iced::Background::Gradient(iced::Gradient::Linear(
+                    gradient,
+                )))
+                .border(iced::Border {
+                    color: iced::Color::TRANSPARENT,
+                    width: 0.0,
+                    radius: iced::border::radius(LOGO_RADIUS),
+                })
+        })
+        .into()
+}
+
+fn status_pill<'a, Message: 'a>(label: &'a str, busy: bool) -> Element<'a, Message> {
+    let (dot_color, text_color) = if busy {
+        (
+            colors::rgb(0xFB, 0xBF, 0x24),
+            colors::rgb(0xFD, 0xE6, 0x8A),
         )
-        .center_x(Fill)
-        .center_y(Fill)
-        .width(Fill),
+    } else {
+        (colors::rgb(0x34, 0xD3, 0x99), colors::rgb(0xCB, 0xD5, 0xE1))
+    };
+
+    container(
+        row![
+            container(Space::new().width(STATUS_DOT).height(STATUS_DOT)).style(move |_| {
+                container::Style::default()
+                    .background(dot_color)
+                    .border(iced::Border {
+                        color: iced::Color::TRANSPARENT,
+                        width: 0.0,
+                        radius: iced::border::radius(999),
+                    })
+            }),
+            text(label)
+                .font(fonts::semibold())
+                .size(11)
+                .style(move |_| theme::solid_text(text_color)),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center),
     )
-    .on_press(on_window_action(WindowAction::Drag))
+    .padding([4, 9])
+    .style(|_| {
+        container::Style::default()
+            .background(colors::rgba(0xFF, 0xFF, 0xFF, 0.07))
+            .border(iced::Border {
+                color: colors::rgba(0xFF, 0xFF, 0xFF, 0.10),
+                width: 1.0,
+                radius: iced::border::radius(999),
+            })
+    })
     .into()
 }
 
-fn icon_button<'a, Message>(
-    theme_mode: ThemeMode,
-    glyph: Glyph,
-    message: Message,
-    role: ButtonRole,
-) -> Element<'a, Message>
+fn tool_button<'a, Message>(theme_mode: ThemeMode, glyph: Glyph, message: Message) -> Element<'a, Message>
 where
     Message: Clone + 'a,
 {
-    let is_dark = theme_mode == ThemeMode::Dark;
-    let (style, edge, base_icon_size, tone): (
-        fn(&Theme, button::Status) -> button::Style,
-        f32,
-        f32,
-        _,
-    ) = match role {
-        ButtonRole::Tool => (
-            crate::theme::styles::titlebar_tool_button,
-            TITLEBAR_TOOL_BUTTON_EDGE,
-            TITLEBAR_TOOL_GLYPH,
-            if is_dark {
-                colors::rgb(0xD2, 0xD8, 0xE2)
-            } else {
-                colors::rgb(0x4A, 0x55, 0x64)
-            },
-        ),
-        ButtonRole::Control => (
-            crate::theme::styles::titlebar_button,
-            TITLEBAR_CONTROL_BUTTON_EDGE,
-            TITLEBAR_CONTROL_GLYPH,
-            if is_dark {
-                colors::rgb(0xC3, 0xC9, 0xD4)
-            } else {
-                colors::rgb(0x5E, 0x66, 0x74)
-            },
-        ),
-        ButtonRole::Close => (
-            crate::theme::styles::close_button,
-            TITLEBAR_CONTROL_BUTTON_EDGE,
-            TITLEBAR_CONTROL_GLYPH,
-            if is_dark {
-                colors::rgb(0xC3, 0xC9, 0xD4)
-            } else {
-                colors::rgb(0x5E, 0x66, 0x74)
-            },
-        ),
-    };
-    let icon_size = if matches!(glyph, Glyph::Maximize | Glyph::Restore) {
-        TITLEBAR_MAXIMIZE_GLYPH
+    let tone = if theme_mode == ThemeMode::Dark {
+        colors::rgb(0x94, 0xA3, 0xB8)
     } else {
-        base_icon_size
+        colors::rgb(0xA3, 0xB0, 0xC2)
     };
-
-    let content = match role {
-        ButtonRole::Tool => icons::titlebar_centered(glyph, edge, icon_size, tone),
-        ButtonRole::Control | ButtonRole::Close => {
-            icons::titlebar_centered_compact(glyph, edge, icon_size, tone)
-        }
-    };
-
-    button(content)
-        .width(Length::Fixed(edge))
-        .height(Length::Fixed(edge))
+    button(icons::centered(glyph, TOOL_BUTTON_H, TOOL_GLYPH, tone))
+        .width(Length::Fixed(TOOL_BUTTON_W))
+        .height(Length::Fixed(TOOL_BUTTON_H))
         .padding(0)
-        .style(style)
+        .style(bar_tool_button_style)
         .on_press(message)
         .into()
 }
 
-fn titlebar_shell<'a, Message>(
-    left: Element<'a, Message>,
-    center: Element<'a, Message>,
-    right: Element<'a, Message>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ControlKind {
+    Normal,
+    Close,
+}
+
+fn control_button<'a, Message>(
+    glyph: Glyph,
+    message: Message,
+    kind: ControlKind,
+) -> Element<'a, Message>
+where
+    Message: Clone + 'a,
+{
+    button(icons::centered(
+        glyph,
+        CONTROL_BUTTON_H,
+        CONTROL_GLYPH,
+        bar_muted(),
+    ))
+    .width(Length::Fixed(CONTROL_BUTTON_W))
+    .height(Length::Fixed(CONTROL_BUTTON_H))
+    .padding(0)
+    .style(move |_theme: &Theme, status| {
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let (background, text_color) = match (kind, hovered) {
+            (ControlKind::Close, true) => (colors::rgb(0xE5, 0x48, 0x4D), iced::Color::WHITE),
+            (_, true) => (colors::rgba(0xFF, 0xFF, 0xFF, 0.10), iced::Color::WHITE),
+            (_, false) => (iced::Color::TRANSPARENT, bar_muted()),
+        };
+        button::Style {
+            snap: false,
+            background: Some(iced::Background::Color(background)),
+            text_color,
+            border: iced::Border {
+                color: iced::Color::TRANSPARENT,
+                width: 0.0,
+                radius: iced::border::radius(7),
+            },
+            shadow: iced::Shadow::default(),
+        }
+    })
+    .on_press(message)
+    .into()
+}
+
+fn bar_tool_button_style(_theme: &Theme, status: button::Status) -> button::Style {
+    let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+    button::Style {
+        snap: false,
+        background: Some(iced::Background::Color(if hovered {
+            colors::rgba(0xFF, 0xFF, 0xFF, 0.10)
+        } else {
+            iced::Color::TRANSPARENT
+        })),
+        text_color: colors::rgb(0x94, 0xA3, 0xB8),
+        border: iced::Border {
+            color: iced::Color::TRANSPARENT,
+            width: 0.0,
+            radius: iced::border::radius(7),
+        },
+        shadow: iced::Shadow::default(),
+    }
+}
+
+fn bar_shell<'a, Message>(
+    body: Element<'a, Message>,
     radius: f32,
     height: u32,
-    padding: Padding,
 ) -> Element<'a, Message>
 where
     Message: 'a,
 {
     container(
         column![
-            container(
-                row![left, center, right]
-                    .align_y(Alignment::Center)
-                    .height(Fill),
-            )
-            .height(Fill)
-            .padding(padding),
+            container(body).height(Fill).width(Fill),
             container("")
                 .width(Fill)
-                .height(TITLEBAR_DIVIDER_HEIGHT)
-                .style(crate::theme::styles::titlebar_divider),
+                .height(BAR_DIVIDER_HEIGHT)
+                .style(|_| container::Style::default()
+                    .background(colors::rgba(0xFF, 0xFF, 0xFF, 0.07))),
         ]
         .height(height),
     )
-    .style(move |theme| crate::theme::styles::titlebar_with_radius(theme, radius))
+    .style(move |theme| {
+        let mut style = theme::styles::titlebar_with_radius(theme, radius);
+        style.background = Some(iced::Background::Color(bar_bg(theme)));
+        style.border.color = iced::Color::TRANSPARENT;
+        style
+    })
     .into()
-}
-
-fn side_slot<'a, Message>(content: Element<'a, Message>, trailing: bool) -> Element<'a, Message>
-where
-    Message: 'a,
-{
-    side_slot_width(content, trailing, TITLEBAR_SIDE_WIDTH)
-}
-
-fn side_slot_width<'a, Message>(
-    content: Element<'a, Message>,
-    trailing: bool,
-    width: f32,
-) -> Element<'a, Message>
-where
-    Message: 'a,
-{
-    let alignment = if trailing {
-        Horizontal::Right
-    } else {
-        Horizontal::Left
-    };
-
-    let padding = if trailing {
-        Padding {
-            top: 0.0,
-            right: TITLEBAR_SIDE_SAFE_INSET,
-            bottom: 0.0,
-            left: 0.0,
-        }
-    } else {
-        Padding {
-            top: 0.0,
-            right: 0.0,
-            bottom: 0.0,
-            left: TITLEBAR_SIDE_SAFE_INSET,
-        }
-    };
-
-    container(content)
-        .width(Length::Fixed(width))
-        .padding(padding)
-        .align_x(alignment)
-        .center_y(Fill)
-        .into()
 }
 
 fn theme_toggle_glyph(theme_mode: ThemeMode) -> Glyph {

@@ -1,30 +1,22 @@
-use iced::widget::{Space, button, column, container, row, stack, text};
-use iced::{Alignment, Element, Fill, Length, Theme};
+use iced::widget::{button, column, container, row, stack};
+use iced::{Element, Fill, Padding, Theme};
 use ssh_core::credential::Credential;
 use ssh_core::network::{InterfaceType, NetworkInterface};
-use ssh_core::scanner::{Device, DeviceStatus, SshPortProbeStatus};
-use ui::device_detail::SelectedDetailState;
-use ui::device_list::DeviceDiffTag;
 use ui::theme::icons::{self, Glyph};
-use ui::theme::{AppLanguage, ThemeMode};
+use ui::theme::{AppLanguage, colors};
 use ui::widgets::dropdown::{self, DropdownEntry};
 
 use crate::message::Message;
 use crate::workspace_data;
 
-use super::super::{ActiveModal, PendingToolAction, ScanResultFilter, ShellApp};
-use super::super::network_meta;
+use super::super::{ActiveModal, ShellApp};
 use super::dropdown_metrics::{
-    CONTENT_PADDING, CONTENT_SPACING, LEFT_COLUMN_SPACING, LEFT_COLUMN_WIDTH, RIGHT_PANEL_PADDING,
+    CONTENT_BOTTOM_PADDING, CONTENT_SIDE_PADDING, CONTENT_TOP_PADDING,
     credential_dropdown_left, credential_dropdown_top, credential_dropdown_width,
     scan_dropdown_left, scan_dropdown_top, scan_dropdown_width,
 };
-use super::filters::scan_result_filter_controls;
-use super::header_status::{
-    RESULT_HEADER_FILTER_SLOT_HEIGHT, RESULT_HEADER_STATUS_SLOT_HEIGHT, result_header_status,
-};
 use super::resize_overlay::window_resize_overlay;
-use super::toolbar;
+use super::{dashboard, sidebar};
 
 pub(super) fn view(app: &ShellApp) -> Element<'_, Message> {
     let is_rounded = platform::window::uses_transparent_surface() && !app.is_window_maximized;
@@ -34,13 +26,15 @@ pub(super) fn view(app: &ShellApp) -> Element<'_, Message> {
         0.0
     };
 
+    let (status_label, status_busy) = titlebar_status(app);
     let header = if platform::window::uses_custom_titlebar() {
         ui::titlebar::view(
             app.theme_mode,
             app.app_language,
             app.is_window_maximized,
+            status_label,
+            status_busy,
             Message::ToggleTheme,
-            Message::OpenHelpModal,
             Message::ToggleLanguage,
             Message::WindowAction,
             radius,
@@ -49,8 +43,9 @@ pub(super) fn view(app: &ShellApp) -> Element<'_, Message> {
         ui::titlebar::macos_overlay_view(
             app.theme_mode,
             app.app_language,
+            status_label,
+            status_busy,
             Message::ToggleTheme,
-            Message::OpenHelpModal,
             Message::ToggleLanguage,
             Message::WindowAction,
             radius,
@@ -97,7 +92,7 @@ pub(super) fn view(app: &ShellApp) -> Element<'_, Message> {
                         ),
                         subtitle: None,
                     },
-                    show_trigger_icon: true,
+                    show_trigger_icon: false,
                     show_option_icon: false,
                     footer_action: None,
                     state: dropdown::DropdownState {
@@ -114,243 +109,26 @@ pub(super) fn view(app: &ShellApp) -> Element<'_, Message> {
                     on_selected: |network: NetworkInterface| Message::SelectNetwork(network.id),
                 },
                 |network_dropdown| {
-                    let left_column = column![
-                        ui::scan_card::view(ui::scan_card::ScanCardProps {
-                            app_language: app.app_language,
-                            dropdown: network_dropdown,
-                            selected_network: app.selected_network(),
-                            is_refreshing: app.is_refreshing_networks,
-                            is_scanning: app.is_scanning,
-                            is_blocked: app.is_verifying || app.is_connecting,
-                            spinner_frame: app.spinner_frame(),
-                            on_refresh: Message::RefreshNetworks,
-                            on_start_scan: if app.is_scanning {
-                                Message::CancelScan
-                            } else {
-                                Message::StartScan
-                            },
-                            footer_hint: app.selected_network().map(|network| {
-                                network_meta::network_footer_text(network, app.app_language)
-                            }),
-                            scan_progress: app.scan_progress,
-                        }),
-                        ui::credential_card::view(ui::credential_card::CredentialCardProps {
-                            app_language: app.app_language,
-                            dropdown: credential_dropdown_affordance(app),
-                            is_dark_theme: matches!(app.theme_mode, ThemeMode::Dark),
-                            username: &app.ssh_username,
-                            password: &app.password,
-                            vnc_enabled: app.vnc_enabled,
-                            vnc_user: &app.vnc_user,
-                            vnc_password: &app.vnc_password,
-                            is_verifying: app.is_verifying,
-                            has_scanned: app.has_scanned,
-                            has_devices: !app.devices.is_empty(),
-                            spinner_frame: app.spinner_frame(),
-                            on_manage: (!app.is_verifying && !app.is_connecting)
-                                .then_some(Message::OpenCredModal),
-                            on_toggle_vnc: (!app.is_verifying && !app.is_connecting)
-                                .then_some(Message::ToggleVnc),
-                            on_verify: app.can_start_verify().then_some(Message::StartVerify),
-                            on_username_input: Message::SetUsername,
-                            on_password_input: Message::SetPassword,
-                            on_vnc_user_input: Message::SetVncUser,
-                            on_vnc_password_input: Message::SetVncPassword,
-                        }),
-                    ]
-                    .width(LEFT_COLUMN_WIDTH)
-                    .spacing(LEFT_COLUMN_SPACING);
+                    let credential_affordance = credential_dropdown_affordance(app);
+                    let body = dashboard::body(app, network_dropdown, credential_affordance);
 
-                    let result_title_slot: Element<'_, Message> =
-                        container(toolbar::result_title(app))
-                            .height(Length::Fixed(RESULT_HEADER_FILTER_SLOT_HEIGHT))
-                            .center_y(Length::Fixed(RESULT_HEADER_FILTER_SLOT_HEIGHT))
-                            .into();
-
-                    let status_strip_slot = container(
-                        match result_header_status(
-                            app.notice.as_ref(),
-                            app.connection_status.as_deref(),
-                            app.app_language,
-                        ) {
-                            Some(status_strip) => status_strip,
-                            None => Space::new()
-                                .width(Length::Shrink)
-                                .height(Length::Shrink)
-                                .into(),
-                        },
-                    )
-                    .height(Length::Fixed(RESULT_HEADER_STATUS_SLOT_HEIGHT))
-                    .center_y(Length::Fixed(RESULT_HEADER_STATUS_SLOT_HEIGHT));
-
-                    let result_filter_slot = container(scan_result_filter_controls(app))
-                        .height(Length::Fixed(RESULT_HEADER_FILTER_SLOT_HEIGHT))
-                        .center_y(Length::Fixed(RESULT_HEADER_FILTER_SLOT_HEIGHT));
-                    let toolbar_slot = container(toolbar::result_toolbar(app))
-                        .height(Length::Fixed(RESULT_HEADER_FILTER_SLOT_HEIGHT))
-                        .center_y(Length::Fixed(RESULT_HEADER_FILTER_SLOT_HEIGHT));
-
-                    let header_top = row![
-                        result_title_slot,
-                        result_filter_slot,
-                        Space::new().width(Fill),
-                        toolbar_slot,
-                    ]
-                    .spacing(8)
-                    .align_y(Alignment::Center);
-
-                    let header_bottom = row![
-                        status_strip_slot,
-                        Space::new().width(Fill),
-                        toolbar::result_meta(app),
-                    ]
-                    .spacing(8)
-                    .align_y(Alignment::Center);
-
-                    let mut header_column =
-                        column![header_top, Space::new().height(6.0), header_bottom].width(Fill);
-                    if let Some(banner) = toolbar::history_banner(app) {
-                        header_column =
-                            header_column.push(Space::new().height(8.0)).push(banner);
-                    }
-
-                    let result_header = container(header_column).padding(iced::Padding {
-                        top: 16.0,
-                        right: 20.0,
-                        bottom: 12.0,
-                        left: 20.0,
-                    });
-
-                    let list_content = if app.is_scanning && app.devices.is_empty() {
-                        ui::device_list::placeholder(
-                            ui::device_list::PlaceholderState::Scanning {
-                                spinner_frame: app.spinner_frame(),
-                                progress: app.scan_progress,
-                            },
-                            app.app_language,
-                        )
-                    } else if app.has_scanned {
-                        if app.devices.is_empty() {
-                            ui::device_list::placeholder(
-                                result_placeholder_state(app),
-                                app.app_language,
-                            )
-                        } else {
-                            visual_check_device_list(app)
-                        }
-                    } else if app.is_refreshing_networks {
-                        ui::device_list::placeholder(
-                            ui::device_list::PlaceholderState::RefreshingNetworks {
-                                spinner_frame: app.spinner_frame(),
-                            },
-                            app.app_language,
-                        )
-                    } else {
-                        ui::device_list::placeholder(
-                            ui::device_list::PlaceholderState::Idle,
-                            app.app_language,
-                        )
-                    };
-
-                    let detail_state = if app.is_scanning && app.devices.is_empty() {
-                        ui::device_detail::DetailState::Scanning {
-                            spinner_frame: app.spinner_frame(),
-                            progress: app.scan_progress,
-                        }
-                    } else if app.is_refreshing_networks && !app.has_scanned {
-                        ui::device_detail::DetailState::RefreshingNetworks {
-                            spinner_frame: app.spinner_frame(),
-                        }
-                    } else if !app.has_scanned {
-                        ui::device_detail::DetailState::Idle
-                    } else if app.devices.is_empty() {
-                        if app.online_devices.is_empty() {
-                            ui::device_detail::DetailState::EmptyResults
-                        } else {
-                            ui::device_detail::DetailState::FilteredEmpty
-                        }
-                    } else if let Some(device) = app.selected_device() {
-                        let status_text = device_detail_status(app, device);
-                        let active_launcher_key =
-                            app.active_quick_connect_launcher_for_device(device.ip.as_str());
-                        let ip_for_note = device.ip.clone();
-                        let note = app
-                            .device_notes
-                            .get(device.ip.as_str())
-                            .map(String::as_str)
-                            .unwrap_or_default();
-                        let mac_address = app
-                            .online_evidence_by_ip
-                            .get(device.ip.as_str())
-                            .and_then(|evidence| evidence.mac_address.as_deref());
-
-                        ui::device_detail::DetailState::Selected(SelectedDetailState {
-                            device,
-                            status_text,
-                            mac_address,
-                            note,
-                            diff: device_diff_tag(app, device.ip.as_str()),
-                            on_note_input: Some(Box::new(move |value| Message::SetDeviceNote {
-                                ip: ip_for_note.clone(),
-                                note: value,
-                            })),
-                            on_copy_ip: Some(Message::CopyDeviceIp(device.ip.clone())),
-                            active_launcher_key,
-                            on_shell: Some(Message::ConnectShell(device.ip.clone())),
-                            on_vscode: Some(Message::ConnectVSCode(device.ip.clone())),
-                            on_vnc: Some(Message::ConnectVNC(device.ip.clone())),
-                            on_mobaxterm: Some(Message::ConnectMobaXterm(device.ip.clone())),
-                            on_docker: Some(Message::ConnectDocker(device.ip.clone())),
-                            on_rustdesk: Some(Message::ConnectRustDesk(device.ip.clone())),
-                            on_close: Some(Message::CloseDetail),
+                    let content = container(body)
+                        .width(Fill)
+                        .height(Fill)
+                        .padding(Padding {
+                            top: CONTENT_TOP_PADDING,
+                            right: CONTENT_SIDE_PADDING,
+                            bottom: CONTENT_BOTTOM_PADDING,
+                            left: CONTENT_SIDE_PADDING,
                         })
-                    } else {
-                        ui::device_detail::DetailState::NoSelection
-                    };
-                    let show_detail_panel =
-                        matches!(&detail_state, ui::device_detail::DetailState::Selected(_));
-                    let detail_panel: Option<Element<'_, Message>> = if show_detail_panel {
-                        Some(ui::device_detail::view(detail_state, app.app_language))
-                    } else {
-                        None
-                    };
-                    let list_panel = container(list_content)
+                        .style(content_background);
+
+                    let main = row![sidebar::view(app), content]
                         .width(Fill)
-                        .height(Fill)
-                        .padding([0, 4]);
-                    let right_body: Element<'_, Message> = if let Some(detail_panel) = detail_panel
-                    {
-                        row![list_panel, divider(), detail_panel]
-                            .spacing(0)
-                            .width(Fill)
-                            .height(Fill)
-                            .align_y(Alignment::Start)
-                            .into()
-                    } else {
-                        list_panel.into()
-                    };
-
-                    let right_panel_body = column![result_header, horizontal_divider(), right_body];
-
-                    let right_panel = container(right_panel_body)
-                        .width(Fill)
-                        .height(Fill)
-                        .padding(RIGHT_PANEL_PADDING)
-                        .style(ui::theme::styles::card_panel);
-
-                    let content_body: Element<'_, Message> = row![left_column, right_panel]
-                        .spacing(CONTENT_SPACING)
-                        .height(Fill)
-                        .align_y(Alignment::Start)
-                        .into();
-
-                    let content = container(content_body)
-                        .width(Fill)
-                        .height(Fill)
-                        .padding(CONTENT_PADDING);
+                        .height(Fill);
 
                     let shell: Element<'_, Message> =
-                        container(column![header, content].height(Fill).spacing(0))
+                        container(column![header, main].height(Fill).spacing(0))
                             .width(Fill)
                             .height(Fill)
                             .clip(true)
@@ -403,6 +181,11 @@ pub(super) fn view(app: &ShellApp) -> Element<'_, Message> {
                                     on_save: app.save_credential_message(),
                                     on_remove: Message::RemoveCredential,
                                     on_close: Message::CloseCredModal,
+                                    vnc_enabled: app.vnc_enabled,
+                                    vnc_password: &app.vnc_password,
+                                    on_toggle_vnc: (!app.is_verifying && !app.is_connecting)
+                                        .then_some(Message::ToggleVnc),
+                                    on_vnc_password_input: Message::SetVncPassword,
                                 },
                             ),
                             Message::CloseCredModal,
@@ -464,6 +247,15 @@ pub(super) fn view(app: &ShellApp) -> Element<'_, Message> {
                                 580.0,
                             )
                         }
+                        Some(ActiveModal::DeviceDetail) => match device_detail_overlay(app) {
+                            Some(detail) => ui::widgets::modal::overlay(
+                                shell,
+                                ui::device_detail::view(detail, app.app_language),
+                                Message::CloseDetail,
+                                420.0,
+                            ),
+                            None => shell,
+                        },
                         None => shell,
                     }
                 },
@@ -472,58 +264,90 @@ pub(super) fn view(app: &ShellApp) -> Element<'_, Message> {
     )
 }
 
-fn visual_check_device_list(app: &ShellApp) -> Element<'_, Message> {
-    ui::device_list::view(
-        &app.devices,
-        app.selected_device_id.as_deref(),
-        app.app_language,
-        |device| device_row_meta(app, device),
-        Message::SelectDevice,
-    )
-}
-
-fn device_row_meta(app: &ShellApp, device: &Device) -> ui::device_list::DeviceRowMeta {
-    let ssh_port_status = app
-        .online_devices
-        .iter()
-        .find(|layered| layered.device.ip == device.ip)
-        .map(|layered| layered.ssh_port_status)
-        .unwrap_or(SshPortProbeStatus::Unchecked);
-
-    ui::device_list::DeviceRowMeta {
-        ssh_port_status,
-        note: app.device_notes.get(device.ip.as_str()).cloned(),
-        diff: device_diff_tag(app, device.ip.as_str()),
+fn titlebar_status(app: &ShellApp) -> (&'static str, bool) {
+    let lang = app.app_language;
+    if app.is_scanning {
+        (localized(lang, "扫描中", "Scanning"), true)
+    } else if app.is_verifying {
+        (localized(lang, "验证中", "Verifying"), true)
+    } else if app.is_connecting {
+        (localized(lang, "连接中", "Connecting"), true)
+    } else if app.is_refreshing_networks {
+        (localized(lang, "同步网卡", "Refreshing"), true)
+    } else {
+        (localized(lang, "就绪", "Ready"), false)
     }
 }
 
-fn device_diff_tag(app: &ShellApp, ip: &str) -> Option<DeviceDiffTag> {
+fn content_background(theme: &Theme) -> container::Style {
+    let dark = colors::palette(theme).card == colors::DARK.card;
+    container::Style::default().background(if dark {
+        colors::rgb(0x0B, 0x0F, 0x17)
+    } else {
+        colors::rgb(0xF4, 0xF5, 0xF7)
+    })
+}
+
+fn device_detail_overlay<'a>(
+    app: &'a ShellApp,
+) -> Option<ui::device_detail::DetailState<'a, Message>> {
+    let device = app.selected_device()?;
+    let note = app
+        .device_notes
+        .get(device.ip.as_str())
+        .map(String::as_str)
+        .unwrap_or_default();
+    let mac_address = app
+        .online_evidence_by_ip
+        .get(device.ip.as_str())
+        .and_then(|evidence| evidence.mac_address.as_deref());
+    let probe_info = app.probe_info_by_ip.get(device.ip.as_str());
+    let probe = probe_info.map(|info| (info.port, info.latency_ms));
+    let banner = probe_info.and_then(|info| info.banner.as_deref());
+    let verified_username = app
+        .verified_credentials_by_ip
+        .get(device.ip.as_str())
+        .map(|pair| pair.username.clone());
+    let active_launcher_key = app.active_quick_connect_launcher_for_device(device.ip.as_str());
+    let ip_for_note = device.ip.clone();
+    let ip = device.ip.clone();
+
+    Some(ui::device_detail::DetailState::Selected(
+        ui::device_detail::SelectedDetailState {
+            device,
+            status_text: String::new(),
+            mac_address,
+            note,
+            diff: device_diff_tag(app, device.ip.as_str()),
+            probe,
+            banner,
+            verified_username,
+            on_note_input: Some(Box::new(move |value| Message::SetDeviceNote {
+                ip: ip_for_note.clone(),
+                note: value,
+            })),
+            on_copy_ip: Some(Message::CopyDeviceIp(ip.clone())),
+            active_launcher_key,
+            on_shell: Some(Message::ConnectShell(ip.clone())),
+            on_vscode: Some(Message::ConnectVSCode(ip.clone())),
+            on_vnc: Some(Message::ConnectVNC(ip.clone())),
+            on_mobaxterm: Some(Message::ConnectMobaXterm(ip.clone())),
+            on_docker: Some(Message::ConnectDocker(ip.clone())),
+            on_rustdesk: Some(Message::ConnectRustDesk(ip.clone())),
+            on_close: Some(Message::CloseDetail),
+        },
+    ))
+}
+
+fn device_diff_tag(app: &ShellApp, ip: &str) -> Option<ui::device_list::DeviceDiffTag> {
     let comparison = app.comparison.as_ref()?;
     if comparison.new_ips.contains(ip) {
-        Some(DeviceDiffTag::New)
+        Some(ui::device_list::DeviceDiffTag::New)
     } else if comparison.changed_ips.contains(ip) {
-        Some(DeviceDiffTag::Changed)
+        Some(ui::device_list::DeviceDiffTag::Changed)
     } else {
         None
     }
-}
-
-fn result_placeholder_state(app: &ShellApp) -> ui::device_list::PlaceholderState {
-    if app.online_devices.is_empty() {
-        return ui::device_list::PlaceholderState::EmptySubnet;
-    }
-    let ssh_ready = toolbar::ssh_ready_count(app);
-    if app.scan_result_filter == ScanResultFilter::SshReady && ssh_ready == 0 {
-        return ui::device_list::PlaceholderState::NoSshDevices {
-            online: app.online_devices.len(),
-        };
-    }
-    if !app.search_query.trim().is_empty() {
-        return ui::device_list::PlaceholderState::NoSearchResults {
-            query: app.search_query.trim().to_owned(),
-        };
-    }
-    ui::device_list::PlaceholderState::NoMatches
 }
 
 fn credential_dropdown_affordance(app: &ShellApp) -> Element<'_, Message> {
@@ -535,123 +359,48 @@ fn credential_dropdown_affordance(app: &ShellApp) -> Element<'_, Message> {
     } else {
         Glyph::ChevronDown
     };
+    let tone = if is_disabled {
+        colors::rgba(0x9C, 0xA3, 0xAF, 0.55)
+    } else {
+        colors::rgb(0x8A, 0x93, 0xA1)
+    };
 
-    let mut affordance = button(
-        container(icons::themed_centered(
-            chevron,
-            icons::DROPDOWN_CHEVRON_SLOT,
-            icons::DROPDOWN_CHEVRON_GLYPH,
-            if is_disabled {
-                credential_dropdown_icon_disabled_tone
-            } else {
-                credential_dropdown_icon_tone
-            },
-        ))
+    let content = icons::centered(chevron, 30.0, 14.0, tone);
+    let mut affordance = button(content)
         .width(Fill)
-        .center_x(Fill)
-        .center_y(Fill),
-    )
-    .width(Fill)
-    .height(Fill)
-    .padding([10, 12])
-    .style(move |theme: &Theme, status| {
-        ui::theme::styles::dropdown_trigger(theme, status, is_open)
-    });
+        .height(Fill)
+        .padding(0)
+        .style(move |theme: &Theme, status| {
+            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            let dark = colors::palette(theme).card == colors::DARK.card;
+            button::Style {
+                snap: false,
+                background: Some(iced::Background::Color(
+                    if hovered && !is_disabled {
+                        colors::rgba(0x3B, 0x82, 0xF6, if dark { 0.16 } else { 0.07 })
+                    } else {
+                        iced::Color::TRANSPARENT
+                    },
+                )),
+                text_color: tone,
+                border: iced::Border {
+                    color: iced::Color::TRANSPARENT,
+                    width: 0.0,
+                    radius: iced::border::radius(8),
+                },
+                shadow: iced::Shadow::default(),
+            }
+        });
 
     if let Some(message) = on_toggle {
         affordance = affordance.on_press(message);
     }
 
-    container(affordance).width(Fill).height(Fill).into()
-}
-
-fn credential_dropdown_icon_tone(theme: &Theme) -> iced::Color {
-    let palette = ui::theme::colors::palette(theme);
-
-    if palette.card == ui::theme::colors::DARK.card {
-        palette.text
-    } else {
-        ui::theme::colors::rgb(0x4B, 0x55, 0x63)
-    }
-}
-
-fn credential_dropdown_icon_disabled_tone(theme: &Theme) -> iced::Color {
-    let palette = ui::theme::colors::palette(theme);
-    let mut tone = credential_dropdown_icon_tone(theme);
-    tone.a = if palette.card == ui::theme::colors::DARK.card {
-        0.52
-    } else {
-        0.44
-    };
-    tone
-}
-
-fn device_detail_status(app: &ShellApp, device: &Device) -> String {
-    if active_connection_device_ip(app) == Some(device.ip.as_str()) {
-        return app.connection_status.clone().unwrap_or_else(|| {
-            localized_string(app.app_language, "正在准备连接", "Preparing connection")
-        });
-    }
-
-    match device.status {
-        DeviceStatus::Untested => localized_string(
-            app.app_language,
-            "凭据尚未检测；填写 SSH 用户名后，扫描结束会自动检测，也可手动重试。",
-            "Credentials have not been checked yet. Fill in the SSH username to auto-verify after the scan, or retry manually.",
-        ),
-        DeviceStatus::Ready => localized_string(
-            app.app_language,
-            "SSH 凭据检测成功；外部工具的免密前置会在启动连接时单独校验。",
-            "SSH credentials are ready. External tools will still validate their own passwordless prerequisites when launching.",
-        ),
-        DeviceStatus::Denied => localized_string(
-            app.app_language,
-            "检测结果为错误（用户名明显错误或认证失败）；仍可直接发起快速连接。",
-            "Verification failed due to an invalid username or authentication error. You can still start a quick connection directly.",
-        ),
-        DeviceStatus::Error => localized_string(
-            app.app_language,
-            "检测结果为异常（仅用户名或网络抖动时可能无法稳定判定）；仍可直接发起快速连接。",
-            "Verification ended with an unstable result, often caused by username-only checks or network jitter. You can still start a quick connection directly.",
-        ),
-    }
-}
-
-fn active_connection_device_ip(app: &ShellApp) -> Option<&str> {
-    app.pending_tool_action
-        .as_ref()
-        .map(|action| match action {
-            PendingToolAction::Direct { context, .. } => context.device_ip.as_str(),
-            PendingToolAction::DockerAttach { context, .. } => context.device_ip.as_str(),
-        })
-        .or_else(|| {
-            app.pending_docker_context
-                .as_ref()
-                .map(|context| context.device_ip.as_str())
-        })
-}
-
-fn divider<'a>() -> Element<'a, Message> {
-    container(text(""))
-        .width(1)
-        .height(Fill)
-        .style(|theme: &Theme| {
-            let palette = ui::theme::colors::palette(theme);
-
-            container::Style::default().background(palette.border)
-        })
-        .into()
-}
-
-fn horizontal_divider<'a>() -> Element<'a, Message> {
-    container(text(""))
+    container(affordance)
         .width(Fill)
-        .height(1)
-        .style(|theme: &Theme| {
-            let palette = ui::theme::colors::palette(theme);
-
-            container::Style::default().background(palette.border)
-        })
+        .height(Fill)
+        .padding([4, 0])
+        .center_y(Fill)
         .into()
 }
 
@@ -680,7 +429,7 @@ fn describe_network(
 
     DropdownEntry {
         glyph,
-        title: network.name.clone(),
+        title: format!("{} · {}", network.name, network.ip_range),
         details,
     }
 }
@@ -783,8 +532,4 @@ fn localized(language: AppLanguage, chinese: &'static str, english: &'static str
         AppLanguage::Chinese => chinese,
         AppLanguage::English => english,
     }
-}
-
-fn localized_string(language: AppLanguage, chinese: &'static str, english: &'static str) -> String {
-    localized(language, chinese, english).to_owned()
 }

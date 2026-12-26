@@ -469,13 +469,12 @@ fn start_docker_flow(app: &mut ShellApp, device_ip: String) -> Task<Message> {
 }
 
 fn build_launch_context(app: &ShellApp, device_ip: &str) -> Result<LaunchContext, String> {
-    let username = app
-        .normalized_ssh_username()
-        .ok_or_else(|| match app.app_language {
+    let (username, password) = app.launch_credential_for(device_ip).ok_or_else(|| {
+        match app.app_language {
             AppLanguage::Chinese => String::from("请先填写 SSH 用户名"),
             AppLanguage::English => String::from("Enter an SSH username first"),
-        })?;
-    let password = (!app.password.trim().is_empty()).then_some(app.password.clone());
+        }
+    })?;
     let (vnc_username, vnc_username_source) = if app.vnc_enabled {
         resolve_vnc_value(app.vnc_user.trim(), Some(username.clone()))
     } else {

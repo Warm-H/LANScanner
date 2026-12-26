@@ -1,8 +1,24 @@
 use ssh_core::credential::{self, Credential};
 use ssh_core::network::{self, NetworkInterface};
 use ssh_core::scanner::Device;
+use ssh_core::ssh::auth::VerifyCredentialPair;
 
 use super::{ShellApp, VerifyCredentialInput};
+
+const MAX_VERIFY_USERNAMES: usize = 4;
+const MAX_VERIFY_PASSWORDS: usize = 4;
+const MAX_VERIFY_PAIRS: usize = 8;
+
+pub(super) fn split_credential_tokens(text: &str) -> Vec<String> {
+    let mut tokens: Vec<String> = Vec::new();
+    for part in text.split([',', '，', ';', '；', '\n']) {
+        let token = part.trim();
+        if !token.is_empty() && !tokens.iter().any(|existing| existing == token) {
+            tokens.push(token.to_owned());
+        }
+    }
+    tokens
+}
 
 impl ShellApp {
     pub(super) fn selected_network(&self) -> Option<&NetworkInterface> {
@@ -60,6 +76,53 @@ impl ShellApp {
             }
             VerifyCredentialInput::PasswordOnly | VerifyCredentialInput::Empty => None,
         }
+    }
+
+    /// Builds the credential pairs used for batch verification. Multiple
+    /// usernames and comma-separated passwords are supported; the cross
+    /// product is capped so a typo cannot fan out into too many SSH attempts.
+    pub(super) fn resolve_verify_credential_pairs(&self) -> Option<Vec<VerifyCredentialPair>> {
+        let usernames = split_credential_tokens(&self.ssh_username);
+        if usernames.is_empty() {
+            return None;
+        }
+        let passwords = split_credential_tokens(&self.password);
+        let mut pairs = Vec::new();
+
+        if passwords.is_empty() {
+            for username in usernames.into_iter().take(MAX_VERIFY_USERNAMES) {
+                pairs.push(VerifyCredentialPair {
+                    username,
+                    password: None,
+                });
+            }
+        } else {
+            'outer: for username in usernames.into_iter().take(MAX_VERIFY_USERNAMES) {
+                for password in passwords.iter().take(MAX_VERIFY_PASSWORDS) {
+                    pairs.push(VerifyCredentialPair {
+                        username: username.clone(),
+                        password: Some(password.clone()),
+                    });
+                    if pairs.len() >= MAX_VERIFY_PAIRS {
+                        break 'outer;
+                    }
+                }
+            }
+        }
+
+        Some(pairs)
+    }
+
+    /// Credential used for launching external tools: prefers the credential
+    /// that actually passed verification for this host, otherwise falls back
+    /// to the first token of the input fields.
+    pub(super) fn launch_credential_for(&self, device_ip: &str) -> Option<(String, Option<String>)> {
+        if let Some(verified) = self.verified_credentials_by_ip.get(device_ip) {
+            return Some((verified.username.clone(), verified.password.clone()));
+        }
+        let username = split_credential_tokens(&self.ssh_username).into_iter().next()?;
+        let password = split_credential_tokens(&self.password).into_iter().next();
+        Some((username, password))
     }
 
     pub(super) fn sync_selected_username_from_input(&mut self) {

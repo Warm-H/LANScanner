@@ -2,15 +2,25 @@ use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ipnet::Ipv4Net;
-use tokio::net::TcpSocket;
+use tokio::io::AsyncReadExt;
+use tokio::net::{TcpSocket, TcpStream};
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
 pub const SSH_PORT: u16 = 22;
+/// Upper bound for a full-subnet TCP sweep. Very large CIDRs are rejected by
+/// the caller; the core refuses to allocate beyond this many host targets.
+pub const MAX_PROBE_HOSTS: usize = 4096;
+pub const DEFAULT_SWEEP_CONCURRENCY: usize = 256;
+pub const DEFAULT_SWEEP_TIMEOUT: Duration = Duration::from_millis(380);
+const MAX_SWEEP_CONCURRENCY: usize = 1024;
+const BANNER_READ_TIMEOUT: Duration = Duration::from_millis(280);
+const BANNER_MAX_BYTES: usize = 128;
+const MAX_BANNER_CHARS: usize = 120;
 pub const SCAN_CONCURRENCY: usize = 88;
 pub const SCAN_TIMEOUT: Duration = Duration::from_millis(880);
 const SCAN_CONCURRENCY_BURST: usize = 112;
@@ -30,6 +40,26 @@ pub struct TcpProbeReport {
     pub open_hosts: Vec<String>,
     pub closed_hosts: Vec<String>,
     pub retry_exhausted_hosts: Vec<String>,
+    /// Open `ip:port` findings with measured latency and SSH banner.
+    pub findings: Vec<HostProbeFinding>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostProbeFinding {
+    pub ip: String,
+    pub port: u16,
+    pub latency_ms: u32,
+    pub banner: Option<String>,
+}
+
+/// Configuration for a full-subnet, multi-port TCP sweep.
+#[derive(Debug, Clone)]
+pub struct PortScanConfig {
+    pub local_ip: String,
+    pub subnet: String,
+    pub ports: Vec<u16>,
+    pub concurrency: usize,
+    pub timeout: Duration,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -461,6 +491,7 @@ fn build_probe_report(
         open_hosts: hosts_to_strings(open_hosts),
         closed_hosts: hosts_to_strings(closed_hosts),
         retry_exhausted_hosts: hosts_to_strings(retry_exhausted_hosts),
+        findings: Vec::new(),
     }
 }
 
@@ -477,6 +508,405 @@ fn sort_and_dedup_hosts(hosts: &mut Vec<Ipv4Addr>) {
 struct ProbeRoundResult {
     open_hosts: Vec<Ipv4Addr>,
     retry_hosts: Vec<Ipv4Addr>,
+}
+
+
+/// Expands a target IPv4 subnet into concrete host addresses, excluding the
+/// network/broadcast addresses and the local host itself.
+fn expand_probe_hosts(subnet: Ipv4Net, local_ip: Ipv4Addr) -> Vec<Ipv4Addr> {
+    let start = u32::from(subnet.network());
+    let end = u32::from(subnet.broadcast());
+    let (first, last) = if subnet.prefix_len() >= 31 {
+        (start, end)
+    } else {
+        (start.saturating_add(1), end.saturating_sub(1))
+    };
+    if last < first {
+        return Vec::new();
+    }
+    let count = u64::from(last) - u64::from(first) + 1;
+    if count > MAX_PROBE_HOSTS as u64 + 1 {
+        return Vec::new();
+    }
+
+    (first..=last)
+        .map(Ipv4Addr::from)
+        .filter(|ip| *ip != local_ip && is_valid_probe_candidate_ip(*ip))
+        .collect()
+}
+
+/// Normalizes a caller supplied port list: drops port 0, removes duplicates
+/// while keeping the original order, and falls back to SSH (22) when empty.
+pub fn normalize_probe_ports(ports: &[u16]) -> Vec<u16> {
+    let mut normalized = Vec::new();
+    for port in ports {
+        if *port != 0 && !normalized.contains(port) {
+            normalized.push(*port);
+        }
+    }
+    if normalized.is_empty() {
+        normalized.push(SSH_PORT);
+    }
+    normalized
+}
+
+/// Full-subnet multi-port TCP sweep designed for speed:
+/// every `(host, port)` pair is probed concurrently (default 256 workers,
+/// 380 ms timeout), timed-out pairs are retried once, and SSH banners are read
+/// from open connections without delaying unrelated probes.
+pub async fn scan_hosts_ports<F>(
+    config: PortScanConfig,
+    on_progress: F,
+    cancel_token: CancellationToken,
+) -> TcpProbeReport
+where
+    F: Fn(usize, usize) + Send + Sync + 'static,
+{
+    let Ok(local_ip) = config.local_ip.parse::<Ipv4Addr>() else {
+        return TcpProbeReport::default();
+    };
+    let Ok(subnet) = config.subnet.parse::<Ipv4Net>() else {
+        return TcpProbeReport::default();
+    };
+
+    let ports = normalize_probe_ports(&config.ports);
+    let hosts = expand_probe_hosts(subnet, local_ip);
+    if hosts.is_empty() {
+        on_progress(0, 0);
+        return TcpProbeReport::default();
+    }
+
+    let mut targets = Vec::with_capacity(hosts.len().saturating_mul(ports.len()));
+    for ip in &hosts {
+        for port in &ports {
+            targets.push((*ip, *port));
+        }
+    }
+    let total = targets.len();
+    let concurrency = config
+        .concurrency
+        .clamp(1, MAX_SWEEP_CONCURRENCY)
+        .min(total);
+    let scan_timeout = config.timeout.max(Duration::from_millis(80));
+
+    let on_progress = Arc::new(on_progress);
+    let scanned = Arc::new(AtomicUsize::new(0));
+    let unbound_only = Arc::new(AtomicBool::new(false));
+    let targets = Arc::new(targets);
+
+    let Some(first_pass) = run_target_batch(
+        local_ip,
+        Arc::clone(&targets),
+        concurrency,
+        scan_timeout,
+        true,
+        total,
+        Arc::clone(&scanned),
+        Arc::clone(&on_progress),
+        cancel_token.clone(),
+        Arc::clone(&unbound_only),
+    )
+    .await
+    else {
+        return TcpProbeReport::default();
+    };
+
+    // Retry every timed-out target once with a slightly longer timeout. The
+    // first pass is intentionally short so retrying still finishes faster than
+    // a single long-timeout pass, while dropped SYNs on Wi-Fi get a second
+    // chance instead of producing false negatives.
+    let retry_indices = first_pass
+        .iter()
+        .enumerate()
+        .filter_map(|(index, outcome)| {
+            matches!(outcome.outcome, ProbeOutcome::RetryableTimeout).then_some(index)
+        })
+        .collect::<Vec<_>>();
+    let mut outcomes = first_pass;
+
+    if !retry_indices.is_empty() && !cancel_token.is_cancelled() {
+        let retry_targets = Arc::new(
+            retry_indices
+                .iter()
+                .map(|index| targets[*index])
+                .collect::<Vec<_>>(),
+        );
+        let retry_timeout = scan_timeout + scan_timeout / 2;
+        let retry_workers = retry_targets.len().min(concurrency);
+        if let Some(retry_pass) = run_target_batch(
+            local_ip,
+            retry_targets,
+            retry_workers,
+            retry_timeout,
+            false,
+            total,
+            scanned,
+            on_progress,
+            cancel_token,
+            unbound_only,
+        )
+        .await
+        {
+            for (index, outcome) in retry_indices.into_iter().zip(retry_pass) {
+                outcomes[index] = outcome;
+            }
+        }
+    }
+
+    build_port_scan_report(hosts, &targets, &outcomes)
+}
+
+#[derive(Debug, Clone)]
+struct TargetOutcome {
+    outcome: ProbeOutcome,
+    latency_ms: u32,
+    banner: Option<String>,
+}
+
+impl Default for TargetOutcome {
+    fn default() -> Self {
+        Self {
+            outcome: ProbeOutcome::Closed,
+            latency_ms: 0,
+            banner: None,
+        }
+    }
+}
+
+async fn run_target_batch<F>(
+    local_ip: Ipv4Addr,
+    targets: Arc<Vec<(Ipv4Addr, u16)>>,
+    worker_count: usize,
+    scan_timeout: Duration,
+    report_progress: bool,
+    progress_total: usize,
+    scanned: Arc<AtomicUsize>,
+    on_progress: Arc<F>,
+    cancel_token: CancellationToken,
+    unbound_only: Arc<AtomicBool>,
+) -> Option<Vec<TargetOutcome>>
+where
+    F: Fn(usize, usize) + Send + Sync + 'static,
+{
+    let total = targets.len();
+    if total == 0 {
+        return Some(Vec::new());
+    }
+    let worker_count = worker_count.clamp(1, total);
+    let next_index = Arc::new(AtomicUsize::new(0));
+    let mut tasks = JoinSet::new();
+
+    for _ in 0..worker_count {
+        if cancel_token.is_cancelled() {
+            abort_and_drain(&mut tasks).await;
+            return None;
+        }
+
+        let targets = Arc::clone(&targets);
+        let next_index = Arc::clone(&next_index);
+        let scanned = Arc::clone(&scanned);
+        let on_progress = Arc::clone(&on_progress);
+        let cancel_token = cancel_token.clone();
+        let unbound_only = Arc::clone(&unbound_only);
+
+        tasks.spawn(async move {
+            let mut local_results = Vec::new();
+            loop {
+                if cancel_token.is_cancelled() {
+                    break;
+                }
+                let index = next_index.fetch_add(1, Ordering::Relaxed);
+                if index >= total {
+                    break;
+                }
+                let (ip, port) = targets[index];
+                let outcome = probe_target_with_banner(
+                    local_ip,
+                    ip,
+                    port,
+                    scan_timeout,
+                    unbound_only.as_ref(),
+                )
+                .await;
+                if cancel_token.is_cancelled() {
+                    break;
+                }
+                if report_progress {
+                    let done = scanned.fetch_add(1, Ordering::Relaxed) + 1;
+                    on_progress(done, progress_total);
+                }
+                local_results.push((index, outcome));
+            }
+            local_results
+        });
+    }
+
+    let mut outcomes = vec![TargetOutcome::default(); total];
+    while let Some(result) = tasks.join_next().await {
+        if cancel_token.is_cancelled() {
+            abort_and_drain(&mut tasks).await;
+            return None;
+        }
+        if let Ok(local_results) = result {
+            for (index, outcome) in local_results {
+                if index < outcomes.len() {
+                    outcomes[index] = outcome;
+                }
+            }
+        }
+    }
+    Some(outcomes)
+}
+
+async fn probe_target_with_banner(
+    local_ip: Ipv4Addr,
+    target_ip: Ipv4Addr,
+    port: u16,
+    scan_timeout: Duration,
+    unbound_only: &AtomicBool,
+) -> TargetOutcome {
+    let target = SocketAddr::new(IpAddr::V4(target_ip), port);
+    let started = Instant::now();
+    match connect_stream_once(local_ip, target, scan_timeout, unbound_only).await {
+        Ok(stream) => {
+            let latency_ms = started.elapsed().as_millis().min(u32::MAX as u128) as u32;
+            let banner = read_ssh_banner(stream).await;
+            TargetOutcome {
+                outcome: ProbeOutcome::Open,
+                latency_ms,
+                banner,
+            }
+        }
+        Err(outcome) => TargetOutcome {
+            outcome,
+            latency_ms: 0,
+            banner: None,
+        },
+    }
+}
+
+async fn connect_stream_once(
+    local_ip: Ipv4Addr,
+    target: SocketAddr,
+    scan_timeout: Duration,
+    unbound_only: &AtomicBool,
+) -> Result<TcpStream, ProbeOutcome> {
+    if unbound_only.load(Ordering::Relaxed) {
+        return connect_stream_unbound(target, scan_timeout).await;
+    }
+
+    match create_bound_socket(local_ip) {
+        Ok(socket) => connect_stream_with_timeout(socket.connect(target), scan_timeout).await,
+        Err(error) if should_retry_without_bind(&error) => {
+            unbound_only.store(true, Ordering::Relaxed);
+            connect_stream_unbound(target, scan_timeout).await
+        }
+        Err(_) => Err(ProbeOutcome::Closed),
+    }
+}
+
+async fn connect_stream_unbound(
+    target: SocketAddr,
+    scan_timeout: Duration,
+) -> Result<TcpStream, ProbeOutcome> {
+    let attempt = async {
+        let socket = TcpSocket::new_v4()?;
+        socket.connect(target).await
+    };
+    connect_stream_with_timeout(attempt, scan_timeout).await
+}
+
+async fn connect_stream_with_timeout<F>(
+    future: F,
+    scan_timeout: Duration,
+) -> Result<TcpStream, ProbeOutcome>
+where
+    F: std::future::Future<Output = std::io::Result<TcpStream>>,
+{
+    match timeout(scan_timeout, future).await {
+        Ok(Ok(stream)) => Ok(stream),
+        Ok(Err(error)) => Err(classify_connect_error(&error)),
+        Err(_) => Err(ProbeOutcome::RetryableTimeout),
+    }
+}
+
+async fn read_ssh_banner(mut stream: TcpStream) -> Option<String> {
+    let mut buffer = vec![0u8; BANNER_MAX_BYTES];
+    let read = timeout(BANNER_READ_TIMEOUT, stream.read(&mut buffer))
+        .await
+        .ok()?
+        .ok()?;
+    if read == 0 {
+        return None;
+    }
+    let line = buffer[..read]
+        .split(|byte| *byte == b'\r' || *byte == b'\n')
+        .next()
+        .unwrap_or(&[]);
+    let text = String::from_utf8_lossy(line).trim().to_owned();
+    if !text.starts_with("SSH-") {
+        return None;
+    }
+    Some(text.chars().take(MAX_BANNER_CHARS).collect())
+}
+
+fn build_port_scan_report(
+    hosts: Vec<Ipv4Addr>,
+    targets: &[(Ipv4Addr, u16)],
+    outcomes: &[TargetOutcome],
+) -> TcpProbeReport {
+    let mut open_hosts = HashSet::new();
+    let mut retry_hosts = HashSet::new();
+    let mut findings = Vec::new();
+
+    for ((ip, port), outcome) in targets.iter().zip(outcomes.iter()) {
+        match outcome.outcome {
+            ProbeOutcome::Open => {
+                open_hosts.insert(*ip);
+                findings.push(HostProbeFinding {
+                    ip: ip.to_string(),
+                    port: *port,
+                    latency_ms: outcome.latency_ms,
+                    banner: outcome.banner.clone(),
+                });
+            }
+            ProbeOutcome::RetryableTimeout => {
+                retry_hosts.insert(*ip);
+            }
+            ProbeOutcome::Closed => {}
+        }
+    }
+
+    let mut open_list = open_hosts.into_iter().collect::<Vec<_>>();
+    sort_and_dedup_hosts(&mut open_list);
+    let open_set = open_list.iter().copied().collect::<HashSet<_>>();
+
+    let closed_list = hosts
+        .iter()
+        .copied()
+        .filter(|ip| !open_set.contains(ip))
+        .collect::<Vec<_>>();
+
+    let mut retry_exhausted_list = retry_hosts
+        .into_iter()
+        .filter(|ip| !open_set.contains(ip))
+        .collect::<Vec<_>>();
+    sort_and_dedup_hosts(&mut retry_exhausted_list);
+
+    findings.sort_by_key(|finding| {
+        (
+            finding.ip.parse::<Ipv4Addr>().unwrap_or(Ipv4Addr::UNSPECIFIED),
+            finding.port,
+        )
+    });
+
+    TcpProbeReport {
+        candidate_hosts: hosts_to_strings(hosts),
+        open_hosts: hosts_to_strings(open_list),
+        closed_hosts: hosts_to_strings(closed_list),
+        retry_exhausted_hosts: hosts_to_strings(retry_exhausted_list),
+        findings,
+    }
 }
 
 #[cfg(test)]
@@ -756,5 +1186,74 @@ mod tests {
 
         assert!(result.is_empty());
         assert_eq!(progress.lock().unwrap().as_slice(), &[(0, 0)]);
+    }
+
+    #[test]
+    fn expand_probe_hosts_skips_network_broadcast_and_local_ip() {
+        let subnet = "192.168.31.0/30".parse::<Ipv4Net>().unwrap();
+        let local_ip = "192.168.31.1".parse::<Ipv4Addr>().unwrap();
+        let hosts = expand_probe_hosts(subnet, local_ip);
+        assert_eq!(hosts, vec!["192.168.31.2".parse::<Ipv4Addr>().unwrap()]);
+    }
+
+    #[test]
+    fn expand_probe_hosts_rejects_oversized_subnets() {
+        let subnet = "10.0.0.0/16".parse::<Ipv4Net>().unwrap();
+        let local_ip = "10.0.0.1".parse::<Ipv4Addr>().unwrap();
+        assert!(expand_probe_hosts(subnet, local_ip).is_empty());
+    }
+
+    #[test]
+    fn normalize_ports_drops_zero_and_duplicates_preserving_order() {
+        assert_eq!(normalize_probe_ports(&[2222, 0, 22, 2222]), vec![2222, 22]);
+        assert_eq!(normalize_probe_ports(&[]), vec![SSH_PORT]);
+    }
+
+    #[test]
+    fn port_scan_report_collects_open_findings_and_retry_hosts() {
+        let hosts = vec![
+            "192.168.31.12".parse::<Ipv4Addr>().unwrap(),
+            "192.168.31.44".parse::<Ipv4Addr>().unwrap(),
+        ];
+        let targets = vec![
+            ("192.168.31.12".parse::<Ipv4Addr>().unwrap(), 22),
+            ("192.168.31.44".parse::<Ipv4Addr>().unwrap(), 22),
+            ("192.168.31.44".parse::<Ipv4Addr>().unwrap(), 2222),
+        ];
+        let outcomes = vec![
+            TargetOutcome {
+                outcome: ProbeOutcome::RetryableTimeout,
+                latency_ms: 0,
+                banner: None,
+            },
+            TargetOutcome {
+                outcome: ProbeOutcome::Open,
+                latency_ms: 12,
+                banner: Some(String::from("SSH-2.0-OpenSSH_9.6")),
+            },
+            TargetOutcome {
+                outcome: ProbeOutcome::Open,
+                latency_ms: 7,
+                banner: None,
+            },
+        ];
+
+        let report = build_port_scan_report(hosts, &targets, &outcomes);
+
+        assert_eq!(
+            report.candidate_hosts,
+            vec!["192.168.31.12", "192.168.31.44"]
+        );
+        assert_eq!(report.open_hosts, vec!["192.168.31.44"]);
+        assert_eq!(report.closed_hosts, vec!["192.168.31.12"]);
+        assert_eq!(report.retry_exhausted_hosts, vec!["192.168.31.12"]);
+        assert_eq!(report.findings.len(), 2);
+        assert_eq!(report.findings[0].port, 22);
+        assert_eq!(report.findings[0].latency_ms, 12);
+        assert_eq!(
+            report.findings[0].banner.as_deref(),
+            Some("SSH-2.0-OpenSSH_9.6")
+        );
+        assert_eq!(report.findings[1].port, 2222);
     }
 }

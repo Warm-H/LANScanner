@@ -10,7 +10,9 @@ pub use identity::{
     DeviceIdentity, DeviceIdentityKind, NeighborEvidence, classify_device_identity,
 };
 pub use tcp_scan::{
-    SCAN_CONCURRENCY, SCAN_TIMEOUT, SSH_PORT, TcpProbeReport, scan_subnet, scan_subnet_report,
+    DEFAULT_SWEEP_CONCURRENCY, DEFAULT_SWEEP_TIMEOUT, HostProbeFinding, MAX_PROBE_HOSTS,
+    PortScanConfig, SCAN_CONCURRENCY, SCAN_TIMEOUT, SSH_PORT, TcpProbeReport,
+    normalize_probe_ports, scan_hosts_ports, scan_subnet, scan_subnet_report,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -382,6 +384,7 @@ mod tests {
             open_hosts: vec![String::from("192.168.31.44")],
             closed_hosts: vec![String::from("192.168.31.12"), String::from("192.168.31.50")],
             retry_exhausted_hosts: vec![String::from("192.168.31.12")],
+            findings: Vec::new(),
         };
         let layered = build_layered_scan_devices_from_probe_report(
             vec![

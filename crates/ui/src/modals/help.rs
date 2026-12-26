@@ -395,8 +395,8 @@ where
 {
     description_text(localized(
         language,
-        "在左侧选择要扫描的网卡（如 Wi-Fi 或以太网），点击\u{201c}开始扫描\u{201d}发现局域网内的设备。",
-        "Choose a network interface on the left, such as Wi-Fi or Ethernet, then click “Start Scan” to find devices on your LAN.",
+        "选择要扫描的网卡（如 Wi-Fi 或以太网），点击\u{201c}开始扫描\u{201d}发现局域网内的设备。",
+        "Choose a network interface, such as Wi-Fi or Ethernet, then click “Start Scan” to find devices on your LAN.",
     ))
 }
 
@@ -406,8 +406,8 @@ where
 {
     description_text(localized(
         language,
-        "在\u{201c}SSH 登录凭证\u{201d}区域，可手动填写用户名和密码，或在列表中选择已保存的凭证。\n\n如果没有填写凭证，则默认不验证；填写后扫描时自动检测。",
-        "In the “SSH Credentials” section, you can enter a username and password manually or choose a saved credential from the list.\n\nIf no credential is provided, verification stays off by default. Once filled in, the app verifies automatically during scanning.",
+        "在\u{201c}用户名\u{201d}和\u{201c}密码\u{201d}输入框里可手动填写（逗号分隔多个），也可点击用户名右侧箭头选择已保存的凭证。\n\n如果没有填写凭证，则默认不验证；填写后扫描时自动检测。",
+        "Enter a username and password in the fields above (comma-separated for multiple values), or pick a saved credential from the arrow menu in the username field.\n\nIf no credential is provided, verification stays off by default. Once filled in, the app verifies automatically during scanning.",
     ))
 }
 
@@ -417,8 +417,8 @@ where
 {
     description_text(localized(
         language,
-        "扫描完成后，右侧\u{201c}扫描结果\u{201d}会显示全部在线设备，这时状态全为\u{201c}未检测\u{201d}。",
-        "After the scan finishes, the “Scan Results” panel on the right shows every online device. At this point they all start as “Untested.”",
+        "扫描完成后，\u{201c}发现的主机\u{201d}区域会以卡片形式显示全部在线设备，这时状态全为\u{201c}未检测\u{201d}。",
+        "After the scan finishes, the “Discovered Hosts” area shows every online device as a card. At this point they all start as “Untested.”",
     ))
 }
 
@@ -428,8 +428,8 @@ where
 {
     description_text(localized(
         language,
-        "检测完成后，设备显示\u{201c}就绪\u{201d}或\u{201c}拒绝\u{201d}。点击\u{201c}就绪\u{201d}设备，即可在右侧面板一键连接。",
-        "Once verification completes, devices show “Ready” or “Denied.” Select a ready device to launch tools from the quick-connect panel on the right.",
+        "检测完成后，设备显示\u{201c}已验证\u{201d}或\u{201c}凭据验证失败\u{201d}。点击设备卡片上的\u{201c}详情\u{201d}，即可在弹窗中一键连接。",
+        "Once verification completes, devices show “Verified” or “Credential check failed.” Open a device card and click “Details” to launch tools from the quick-connect dialog.",
     ))
 }
 
@@ -490,8 +490,8 @@ where
 {
     rustdesk_body_text(localized(
         language,
-        "先在“SSH 登录凭证”卡片里打开“RustDesk 凭证（可选）”，会出现“RustDesk 密码（可选）”输入框。\n\n这是通过 IP 直连时使用的可选项：填了会在启动 RustDesk 时自动带上密码；不填也能继续连接，后续在客户端里手动输入即可。\n\nRustDesk 连接不需要用户名。",
-        "Enable “RustDesk Credentials (Optional)” in the SSH credentials card first. That reveals the “RustDesk Password (Optional)” field.\n\nThis password is optional for direct IP connections. If you fill it in, the app tries to pass it to RustDesk automatically; if you leave it blank, you can still connect and enter it manually in the client later.\n\nRustDesk connections do not require a username.",
+        "先在顶部配置卡片里打开“RustDesk 凭证（可选）”开关，会出现“RustDesk 密码（可选）”输入框。\n\n这是通过 IP 直连时使用的可选项：填了会在启动 RustDesk 时自动带上密码；不填也能继续连接，后续在客户端里手动输入即可。\n\nRustDesk 连接不需要用户名。",
+        "Enable “RustDesk Credential (Optional)” in the top config card first. That reveals the “RustDesk password (optional)” field.\n\nThis password is optional for direct IP connections. If you fill it in, the app tries to pass it to RustDesk automatically; if you leave it blank, you can still connect and enter it manually in the client later.\n\nRustDesk connections do not require a username.",
     ))
 }
 
@@ -501,8 +501,8 @@ where
 {
     rustdesk_body_text(localized(
         language,
-        "在扫描结果里点击目标 IP，然后点击 RustDesk 连接。\n\n预览使用的是右侧真实快速连接区，只显示当前选中设备信息与 RustDesk 按钮。",
-        "Select the target IP in the scan results, then click the RustDesk launcher.\n\nThe preview below mirrors the real quick-connect panel on the right, showing only the selected device info and the RustDesk button.",
+        "在设备卡片上点击\u{201c}详情\u{201d}，然后在设备详情弹窗里点击 RustDesk。\n\n预览使用的是真实设备详情区，只显示当前选中设备信息与 RustDesk 按钮。",
+        "Open a device card with “Details”, then click the RustDesk launcher in the device detail dialog.\n\nThe preview below mirrors the real device detail panel, showing only the selected device info and the RustDesk button.",
     ))
 }
 

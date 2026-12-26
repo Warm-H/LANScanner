@@ -58,6 +58,12 @@ const CLOCK_ASSET: &[u8] = include_bytes!("../../../../icon/clock.svg");
 const DOWNLOAD_ASSET: &[u8] = include_bytes!("../../../../icon/download.svg");
 const COPY_ASSET: &[u8] = include_bytes!("../../../../icon/copy.svg");
 const ARROW_LEFT_ASSET: &[u8] = include_bytes!("../../../../icon/arrow-left.svg");
+const SCAN_LINE_ASSET: &[u8] = include_bytes!("../../../../icon/scan-line.svg");
+const ZAP_ASSET: &[u8] = include_bytes!("../../../../icon/zap.svg");
+const FILE_TEXT_ASSET: &[u8] = include_bytes!("../../../../icon/file-text.svg");
+const SETTINGS_ASSET: &[u8] = include_bytes!("../../../../icon/settings.svg");
+const ACTIVITY_ASSET: &[u8] = include_bytes!("../../../../icon/activity.svg");
+const CHEVRON_RIGHT_ASSET: &[u8] = include_bytes!("../../../../icon/chevron-right.svg");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Glyph {
@@ -103,6 +109,12 @@ pub enum Glyph {
     Download,
     Copy,
     ArrowLeft,
+    ScanLine,
+    Zap,
+    FileText,
+    Settings,
+    Activity,
+    ChevronRight,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -608,12 +620,18 @@ fn glyph_bytes(kind: Glyph) -> &'static [u8] {
         Glyph::Download => DOWNLOAD_ASSET,
         Glyph::Copy => COPY_ASSET,
         Glyph::ArrowLeft => ARROW_LEFT_ASSET,
+        Glyph::ScanLine => SCAN_LINE_ASSET,
+        Glyph::Zap => ZAP_ASSET,
+        Glyph::FileText => FILE_TEXT_ASSET,
+        Glyph::Settings => SETTINGS_ASSET,
+        Glyph::Activity => ACTIVITY_ASSET,
+        Glyph::ChevronRight => CHEVRON_RIGHT_ASSET,
     }
 }
 
 fn cached_glyph_handle(kind: Glyph) -> svg::Handle {
     const INIT: std::sync::OnceLock<svg::Handle> = std::sync::OnceLock::new();
-    static HANDLES: [std::sync::OnceLock<svg::Handle>; 42] = [INIT; 42];
+    static HANDLES: [std::sync::OnceLock<svg::Handle>; 48] = [INIT; 48];
 
     HANDLES[kind as usize]
         .get_or_init(|| svg::Handle::from_memory(glyph_bytes(kind)))

@@ -7,16 +7,18 @@ use crate::theme::{
     self, AppLanguage, colors, fonts,
     icons::{self, Glyph},
 };
+use crate::widgets::toggle;
 
 const SECTION_SPACING: f32 = 10.0;
 const LIST_HEIGHT: f32 = 200.0;
 const EDITING_LIST_HEIGHT: f32 = 200.0;
 
-pub struct CredentialManagementProps<'a, Message, UsernameInput, PasswordInput>
+pub struct CredentialManagementProps<'a, Message, UsernameInput, PasswordInput, VncPasswordInput>
 where
     Message: Clone + 'a,
     UsernameInput: Fn(String) -> Message + 'a,
     PasswordInput: Fn(String) -> Message + 'a,
+    VncPasswordInput: Fn(String) -> Message + 'a,
 {
     pub language: AppLanguage,
     pub credentials: &'a [Credential],
@@ -30,12 +32,17 @@ where
     pub on_save: Option<Message>,
     pub on_remove: fn(String) -> Message,
     pub on_close: Message,
+    pub vnc_enabled: bool,
+    pub vnc_password: &'a str,
+    pub on_toggle_vnc: Option<Message>,
+    pub on_vnc_password_input: VncPasswordInput,
 }
 
 pub fn view<'a, Message>(
     props: CredentialManagementProps<
         'a,
         Message,
+        impl Fn(String) -> Message + 'a,
         impl Fn(String) -> Message + 'a,
         impl Fn(String) -> Message + 'a,
     >,
@@ -56,6 +63,10 @@ where
         on_save,
         on_remove,
         on_close,
+        vnc_enabled,
+        vnc_password,
+        on_toggle_vnc,
+        on_vnc_password_input,
     } = props;
 
     let on_username_input = Rc::new(on_username_input);
@@ -203,6 +214,51 @@ where
     ]
     .spacing(SECTION_SPACING);
 
+    let mut rustdesk_section = column![
+        section_title(localized(
+            language,
+            "RustDesk 凭证（可选）",
+            "RustDesk Credential (Optional)"
+        )),
+        row![
+            text(localized(
+                language,
+                "通过 IP 直连时自动带上 RustDesk 密码",
+                "Pass the RustDesk password automatically on direct IP connections"
+            ))
+            .size(12)
+            .font(fonts::body())
+            .style(|theme: &Theme| theme::text_muted(theme))
+            .width(Fill),
+            toggle::view(vnc_enabled, on_toggle_vnc),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center)
+        .width(Fill),
+    ]
+    .spacing(SECTION_SPACING);
+
+    if vnc_enabled {
+        let vnc_input = Rc::new(on_vnc_password_input);
+        rustdesk_section = rustdesk_section.push(
+            text_input(
+                localized(
+                    language,
+                    "RustDesk 密码（可选）",
+                    "RustDesk password (optional)"
+                ),
+                vnc_password,
+            )
+            .on_input(move |value| (*vnc_input)(value))
+            .secure(true)
+            .padding([9, 12])
+            .size(12)
+            .font(fonts::body())
+            .style(input_style)
+            .width(Fill),
+        );
+    }
+
     let footer = column![
         container(Space::new().height(1.0))
             .width(Fill)
@@ -233,6 +289,14 @@ where
             .width(Fill),
         // Add section always visible
         container(add_section)
+            .padding(iced::Padding {
+                top: 0.0,
+                right: 20.0,
+                bottom: 16.0,
+                left: 20.0
+            })
+            .width(Fill),
+        container(rustdesk_section)
             .padding(iced::Padding {
                 top: 0.0,
                 right: 20.0,

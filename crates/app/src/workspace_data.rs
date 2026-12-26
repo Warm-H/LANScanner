@@ -325,6 +325,14 @@ pub fn format_time_short(timestamp: i64) -> String {
         .unwrap_or_else(|| String::from("--"))
 }
 
+pub fn format_time_hms(timestamp_ms: i64) -> String {
+    Local
+        .timestamp_millis_opt(timestamp_ms)
+        .single()
+        .map(|time| time.format("%H:%M:%S").to_string())
+        .unwrap_or_else(|| String::from("--:--:--"))
+}
+
 pub fn format_duration(duration_ms: u64) -> String {
     if duration_ms < 1000 {
         format!("{duration_ms} ms")

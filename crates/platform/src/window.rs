@@ -71,8 +71,8 @@ pub fn settings() -> window::Settings {
     window::Settings {
         decorations: use_native_decorations(),
         resizable: true,
-        size: Size::new(1050.0, 730.0),
-        min_size: Some(Size::new(1050.0, 730.0)),
+        size: Size::new(1180.0, 840.0),
+        min_size: Some(Size::new(1100.0, 780.0)),
         transparent: uses_transparent_surface(),
         icon: load_window_icon(),
         platform_specific: platform_specific_settings(),
@@ -108,8 +108,11 @@ fn platform_specific_settings() -> window::settings::PlatformSpecific {
     }
     #[cfg(target_os = "windows")]
     {
-        settings.undecorated_shadow = false;
-        settings.corner_preference = window::settings::platform::CornerPreference::DoNotRound;
+        // Opaque window: on some Windows/GPU setups the transparent-surface path
+        // (winit's DWM blur-behind) makes the whole window see-through, so we let
+        // DWM round the corners and draw the shadow instead.
+        settings.undecorated_shadow = true;
+        settings.corner_preference = window::settings::platform::CornerPreference::Round;
     }
     settings
 }
@@ -128,9 +131,9 @@ pub fn uses_transparent_surface() -> bool {
         linux_startup_custom_chrome().uses_transparent_surface()
     }
 
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(target_os = "windows")]
     {
-        true
+        false
     }
 }
 

@@ -34,6 +34,8 @@ pub struct DeviceRowMeta {
     pub ssh_port_status: SshPortProbeStatus,
     pub note: Option<String>,
     pub diff: Option<DeviceDiffTag>,
+    /// Open SSH port and measured latency in milliseconds.
+    pub probe: Option<(u16, u32)>,
 }
 
 impl Default for DeviceRowMeta {
@@ -42,6 +44,7 @@ impl Default for DeviceRowMeta {
             ssh_port_status: SshPortProbeStatus::Unchecked,
             note: None,
             diff: None,
+            probe: None,
         }
     }
 }
@@ -146,17 +149,23 @@ fn device_row<'a, Message: 'a>(
     .align_y(Alignment::Center)
     .width(Fill);
 
-    let mut details = column![
-        name_row,
-        row![
-            ip_selection_affordance(&device.ip, is_selected),
-            ssh_port_pill(meta.ssh_port_status, app_language),
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center),
+    let mut detail_row = row![
+        ip_selection_affordance(&device.ip, is_selected),
+        ssh_port_pill(
+            meta.ssh_port_status,
+            meta.probe.map(|(port, _)| port),
+            app_language,
+        ),
     ]
-    .spacing(5)
-    .width(Fill);
+    .spacing(6)
+    .align_y(Alignment::Center);
+    if let Some((_, latency_ms)) = meta.probe.filter(|_| meta.ssh_port_status == SshPortProbeStatus::Open) {
+        detail_row = detail_row.push(latency_pill(latency_ms));
+    }
+
+    let mut details = column![name_row, detail_row]
+        .spacing(5)
+        .width(Fill);
 
     if let Some(note) = meta.note.filter(|note| !note.trim().is_empty()) {
         details = details.push(note_line(note, app_language));
@@ -222,18 +231,48 @@ fn diff_tag<'a, Message: 'a>(tag: DeviceDiffTag, app_language: AppLanguage) -> E
     .into()
 }
 
+fn latency_pill<'a, Message: 'a>(latency_ms: u32) -> Element<'a, Message> {
+    container(
+        text(format!("{latency_ms} ms"))
+            .font(fonts::body())
+            .size(10)
+            .wrapping(iced::widget::text::Wrapping::None)
+            .style(|theme: &Theme| theme::text_muted(theme)),
+    )
+    .padding([3, 7])
+    .style(|theme: &Theme| {
+        let palette = colors::palette(theme);
+        container::Style::default()
+            .background(palette.input)
+            .border(iced::Border {
+                color: palette.border,
+                width: 1.0,
+                radius: border::radius(999),
+            })
+    })
+    .into()
+}
+
 fn ssh_port_pill<'a, Message: 'a>(
     status: SshPortProbeStatus,
+    open_port: Option<u16>,
     app_language: AppLanguage,
 ) -> Element<'a, Message> {
-    let _ = app_language;
     let (label, tone) = match status {
-        SshPortProbeStatus::Open => ("SSH 22", colors::rgb(0x16, 0xA3, 0x4A)),
-        SshPortProbeStatus::Closed => match app_language {
-            AppLanguage::Chinese => ("无 SSH", colors::rgb(0x8A, 0x93, 0xA1)),
-            AppLanguage::English => ("No SSH", colors::rgb(0x8A, 0x93, 0xA1)),
-        },
-        SshPortProbeStatus::Unchecked => ("SSH ?", colors::rgb(0x8A, 0x93, 0xA1)),
+        SshPortProbeStatus::Open => (
+            format!("SSH {}", open_port.unwrap_or(22)),
+            colors::rgb(0x16, 0xA3, 0x4A),
+        ),
+        SshPortProbeStatus::Closed => (
+            match app_language {
+                AppLanguage::Chinese => String::from("无 SSH"),
+                AppLanguage::English => String::from("No SSH"),
+            },
+            colors::rgb(0x8A, 0x93, 0xA1),
+        ),
+        SshPortProbeStatus::Unchecked => {
+            (String::from("SSH ?"), colors::rgb(0x8A, 0x93, 0xA1))
+        }
     };
 
     container(
@@ -379,8 +418,8 @@ fn empty_state_panel<'a, Message: 'a>(
             localized_string(app_language, "尚未进行扫描", "No Scan Yet"),
             localized_string(
                 app_language,
-                "确认左侧网卡后点击“开始扫描”，发现的局域网设备会实时显示在这里。",
-                "Pick a network on the left and click \"Start Scan\". Discovered LAN devices will appear here in real time.",
+                "选择上方网卡后点击“开始扫描”，发现的局域网设备会实时显示在这里。",
+                "Pick a network adapter above and click \"Start Scan\". Discovered LAN devices will appear here in real time.",
             ),
         ),
         PlaceholderState::RefreshingNetworks { spinner_frame } => (

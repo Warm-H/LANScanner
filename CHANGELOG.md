@@ -2,6 +2,28 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.4.0] - 2026-12-26
+
+### Added
+
+- Custom scan configuration: target subnet, TCP ports and concurrency (with slider) are editable in the app.
+- Fast TCP port sweep with streaming progress, per-host latency and SSH banner capture.
+- Multi-credential verification (comma-separated usernames/passwords) and matched credential display per host.
+- New results dashboard: metrics strip (online hosts, average latency, scan progress), host list with status chips, verification filters (All / SSH / Verified / Failed) and search.
+- Collapsible dark run-log console with timestamped entries.
+- Scan history comparison (new / gone / changed), per-device notes and CSV export.
+- Sidebar navigation (scan, verify, history, credentials, help) and device detail dialog with quick-connect launchers.
+- RustDesk credential options moved into the credential manager dialog.
+
+### Changed
+
+- Full UI redesign: dark title bar and icon rail with a light canvas, emerald accent color and card-based scan bar / metrics / host list.
+- Windows now uses an opaque window with DWM-rounded corners and shadow, fixing the whole window appearing see-through on some configurations.
+
+### Removed
+
+- Legacy scan and credential card widgets superseded by the new scan bar and credential dialog.
+
 ## [0.3.0] - 2026-04-28
 
 ### Added

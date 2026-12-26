@@ -1,11 +1,10 @@
 use iced::widget::{Space, button, container, row, text};
 use iced::{Alignment, Element, Length, Theme, border};
-use ui::theme::{self, AppLanguage, colors};
+use ui::theme::{self, AppLanguage, colors, fonts};
 
 use crate::message::Message;
 
 use super::super::{ScanResultFilter, ShellApp};
-use super::toolbar::ssh_ready_count;
 
 pub(super) fn scan_result_filter_controls(app: &ShellApp) -> Element<'_, Message> {
     if !app.has_scanned {
@@ -15,56 +14,69 @@ pub(super) fn scan_result_filter_controls(app: &ShellApp) -> Element<'_, Message
             .into();
     }
 
-    let total = app.online_devices.len();
-    let ssh_ready = ssh_ready_count(app);
-    let all_label = match app.app_language {
-        AppLanguage::Chinese => format!("全部 {total}"),
-        AppLanguage::English => format!("All {total}"),
-    };
-    let ssh_label = format!("SSH {ssh_ready}");
+    let lang = app.app_language;
+    let all_active = matches!(
+        app.scan_result_filter,
+        ScanResultFilter::AllOnline | ScanResultFilter::SshReady
+    );
 
     container(
         row![
-            scan_result_filter_button(
-                all_label,
-                app.scan_result_filter == ScanResultFilter::AllOnline,
-                Message::ShowAllOnlineResults
+            filter_button(
+                localized(lang, "全部", "All"),
+                all_active,
+                Message::ShowAllOnlineResults,
             ),
-            scan_result_filter_button(
-                ssh_label,
+            filter_button(
+                localized(lang, "SSH", "SSH"),
                 app.scan_result_filter == ScanResultFilter::SshReady,
-                Message::ShowSshReadyResults
+                Message::ShowSshReadyResults,
+            ),
+            filter_button(
+                localized(lang, "验证成功", "Verified"),
+                app.scan_result_filter == ScanResultFilter::Verified,
+                Message::ShowVerifiedResults,
+            ),
+            filter_button(
+                localized(lang, "失败", "Failed"),
+                app.scan_result_filter == ScanResultFilter::Failed,
+                Message::ShowFailedResults,
             ),
         ]
-        .spacing(4)
+        .spacing(2)
         .align_y(Alignment::Center),
     )
-    .padding([3, 4])
+    .padding(2)
     .style(|theme: &Theme| {
-        let palette = colors::palette(theme);
+        let dark = is_dark(theme);
         container::Style::default()
-            .background(palette.input)
+            .background(if dark {
+                colors::rgb(0x18, 0x21, 0x33)
+            } else {
+                colors::rgb(0xEC, 0xEF, 0xF3)
+            })
             .border(iced::Border {
-                color: palette.border,
-                width: 1.0,
-                radius: border::radius(999),
+                color: iced::Color::TRANSPARENT,
+                width: 0.0,
+                radius: border::radius(10),
             })
     })
     .into()
 }
 
-fn scan_result_filter_button<'a>(
-    label: String,
-    is_active: bool,
-    message: Message,
-) -> Element<'a, Message> {
+fn filter_button<'a>(label: &'static str, is_active: bool, message: Message) -> Element<'a, Message> {
     button(
         text(label)
             .size(11)
-            .font(ui::theme::fonts::semibold())
+            .font(if is_active {
+                fonts::semibold()
+            } else {
+                fonts::body()
+            })
+            .wrapping(iced::widget::text::Wrapping::None)
             .style(move |theme: &Theme| {
                 if is_active {
-                    theme::solid_text(colors::LIGHT.card)
+                    theme::text_primary(theme)
                 } else {
                     theme::text_muted(theme)
                 }
@@ -72,19 +84,20 @@ fn scan_result_filter_button<'a>(
     )
     .padding([5, 11])
     .style(move |theme: &Theme, status| {
+        let dark = is_dark(theme);
         let palette = colors::palette(theme);
-        let is_dark = palette.card == colors::DARK.card;
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
         let background = if is_active {
-            match status {
-                button::Status::Pressed => colors::rgb(0x1D, 0x4E, 0xD8),
-                button::Status::Hovered => colors::rgb(0x25, 0x63, 0xEB),
-                _ => colors::BRAND_BLUE,
-            }
-        } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
-            if is_dark {
-                colors::rgba(0xFF, 0xFF, 0xFF, 0.08)
+            if dark {
+                colors::rgb(0x2A, 0x36, 0x4D)
             } else {
-                colors::rgba(0xE5, 0xE7, 0xEB, 0.90)
+                colors::rgb(0xFF, 0xFF, 0xFF)
+            }
+        } else if hovered {
+            if dark {
+                colors::rgba(0xFF, 0xFF, 0xFF, 0.06)
+            } else {
+                colors::rgba(0x0F, 0x17, 0x2A, 0.04)
             }
         } else {
             iced::Color::TRANSPARENT
@@ -93,18 +106,37 @@ fn scan_result_filter_button<'a>(
             snap: false,
             background: Some(iced::Background::Color(background)),
             text_color: if is_active {
-                colors::LIGHT.card
+                palette.text
             } else {
                 palette.muted_text
             },
             border: iced::Border {
                 color: iced::Color::TRANSPARENT,
                 width: 0.0,
-                radius: border::radius(999),
+                radius: border::radius(8),
             },
-            shadow: iced::Shadow::default(),
+            shadow: if is_active && !dark {
+                iced::Shadow {
+                    color: colors::rgba(0x0F, 0x17, 0x2A, 0.10),
+                    offset: iced::Vector::new(0.0, 1.0),
+                    blur_radius: 2.0,
+                }
+            } else {
+                iced::Shadow::default()
+            },
         }
     })
     .on_press_maybe((!is_active).then_some(message))
     .into()
+}
+
+fn is_dark(theme: &Theme) -> bool {
+    colors::palette(theme).card == colors::DARK.card
+}
+
+fn localized(language: AppLanguage, chinese: &'static str, english: &'static str) -> &'static str {
+    match language {
+        AppLanguage::Chinese => chinese,
+        AppLanguage::English => english,
+    }
 }

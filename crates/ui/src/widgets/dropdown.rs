@@ -7,7 +7,7 @@ use crate::theme::{
     icons::{self, Glyph},
 };
 
-pub const TRIGGER_HEIGHT: f32 = 46.0;
+pub const TRIGGER_HEIGHT: f32 = 38.0;
 pub const MENU_GAP: f32 = 8.0;
 pub const MENU_MAX_HEIGHT: f32 = 232.0;
 const MENU_ITEM_ESTIMATED_HEIGHT: f32 = 62.0;
@@ -18,8 +18,8 @@ const MENU_DIVIDER_HEIGHT: f32 = 1.0;
 const MIN_CREDENTIAL_LIST_HEIGHT: f32 = 40.0;
 const CHEVRON_SLOT: f32 = icons::DROPDOWN_CHEVRON_SLOT;
 const CHEVRON_GLYPH: f32 = icons::DROPDOWN_CHEVRON_GLYPH;
-const TRIGGER_ICON_SLOT: f32 = 22.0;
-const TRIGGER_ICON_GLYPH: f32 = 17.5;
+const TRIGGER_ICON_SLOT: f32 = 18.0;
+const TRIGGER_ICON_GLYPH: f32 = 14.0;
 const OPTION_ICON_SLOT: f32 = 20.0;
 const OPTION_ICON_GLYPH: f32 = 15.5;
 const OPTION_ICON_EMPHASIZED_SLOT: f32 = 26.0;
@@ -168,7 +168,7 @@ where
         is_disabled,
     ))
     .width(Fill)
-    .padding([10, 14])
+    .padding([9, 10])
     .style(move |theme: &Theme, status| theme::styles::dropdown_trigger(theme, status, is_open));
 
     if let Some(message) = on_toggle {
@@ -425,8 +425,8 @@ where
     };
 
     let title = text(display_title)
-        .font(fonts::semibold())
-        .size(14)
+        .font(fonts::body())
+        .size(13)
         .width(Fill)
         .wrapping(iced::widget::text::Wrapping::None)
         .style(move |theme: &Theme| {

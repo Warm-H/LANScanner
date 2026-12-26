@@ -48,30 +48,33 @@ pub(crate) mod tasks {
     pub(crate) mod scan {
         pub(in super::super) fn spawn_scan_task(
             network: ssh_core::network::NetworkInterface,
+            target_subnet: String,
+            ports: Vec<u16>,
+            concurrency: usize,
             cancel_token: tokio_util::sync::CancellationToken,
             session_id: u64,
         ) -> (iced::Task<crate::message::Message>, iced::task::Handle) {
-            super::scan_impl::spawn_scan_task(network, cancel_token, session_id)
-        }
-
-        pub(in super::super) fn spawn_ssh_probe_task(
-            network: ssh_core::network::NetworkInterface,
-            candidate_ips: Vec<String>,
-            cancel_token: tokio_util::sync::CancellationToken,
-            session_id: u64,
-        ) -> (iced::Task<crate::message::Message>, iced::task::Handle) {
-            super::scan_impl::spawn_ssh_probe_task(network, candidate_ips, cancel_token, session_id)
+            super::scan_impl::spawn_scan_task(
+                super::scan_impl::ScanTaskConfig {
+                    network,
+                    target_subnet,
+                    ports,
+                    concurrency,
+                },
+                cancel_token,
+                session_id,
+            )
         }
     }
 
     pub(crate) mod verify {
         pub(in super::super) fn spawn_verify_task(
             devices: Vec<ssh_core::scanner::Device>,
-            username: String,
-            password: Option<String>,
+            credentials: Vec<ssh_core::ssh::auth::VerifyCredentialPair>,
+            ports: std::collections::HashMap<String, u16>,
             session_id: u64,
         ) -> iced::Task<crate::message::Message> {
-            super::verify_impl::spawn_verify_task(devices, username, password, session_id)
+            super::verify_impl::spawn_verify_task(devices, credentials, ports, session_id)
         }
     }
 }
@@ -406,6 +409,27 @@ pub(crate) mod update {
             super::scan_impl::handle_start_scan(app)
         }
 
+        pub(in super::super) fn handle_set_scan_target(
+            app: &mut super::super::ShellApp,
+            value: String,
+        ) -> iced::Task<crate::message::Message> {
+            super::scan_impl::handle_set_scan_target(app, value)
+        }
+
+        pub(in super::super) fn handle_set_scan_ports(
+            app: &mut super::super::ShellApp,
+            value: String,
+        ) -> iced::Task<crate::message::Message> {
+            super::scan_impl::handle_set_scan_ports(app, value)
+        }
+
+        pub(in super::super) fn handle_set_scan_concurrency(
+            app: &mut super::super::ShellApp,
+            value: String,
+        ) -> iced::Task<crate::message::Message> {
+            super::scan_impl::handle_set_scan_concurrency(app, value)
+        }
+
         pub(in super::super) fn handle_scan_progress(
             app: &mut super::super::ShellApp,
             session_id: u64,
@@ -442,8 +466,9 @@ pub(crate) mod update {
             app: &mut super::super::ShellApp,
             session_id: u64,
             report: ssh_core::scanner::TcpProbeReport,
+            elapsed_ms: u64,
         ) -> iced::Task<crate::message::Message> {
-            super::scan_impl::handle_scan_ssh_probe_finished(app, session_id, report)
+            super::scan_impl::handle_scan_ssh_probe_finished(app, session_id, report, elapsed_ms)
         }
 
         pub(in super::super) fn handle_cancel_scan(
@@ -463,8 +488,9 @@ pub(crate) mod update {
             session_id: u64,
             ip: String,
             status: ssh_core::scanner::DeviceStatus,
+            credential: Option<ssh_core::ssh::auth::VerifyCredentialPair>,
         ) -> iced::Task<crate::message::Message> {
-            super::scan_impl::handle_verify_result(app, session_id, ip, status)
+            super::scan_impl::handle_verify_result(app, session_id, ip, status, credential)
         }
 
         pub(in super::super) fn handle_verify_complete(
@@ -691,12 +717,14 @@ pub(crate) mod update {
     }
 }
 pub(crate) mod view {
+    pub(super) mod dashboard;
     pub(super) mod dropdown_metrics;
     pub(super) mod filters;
     pub(super) mod header_status;
     #[path = "layout.rs"]
     mod layout_impl;
     pub(super) mod resize_overlay;
+    pub(super) mod sidebar;
     pub(super) mod toolbar;
 
     pub(super) fn view(app: &super::ShellApp) -> iced::Element<'_, crate::message::Message> {
@@ -790,6 +818,15 @@ impl ShellApp {
                 update::network::handle_select_network(self, network_id)
             }
             Message::StartScan => update::scan::handle_start_scan(self),
+            Message::SetScanTarget(value) => update::scan::handle_set_scan_target(self, value),
+            Message::SetScanPorts(value) => update::scan::handle_set_scan_ports(self, value),
+            Message::SetScanConcurrency(value) => {
+                update::scan::handle_set_scan_concurrency(self, value)
+            }
+            Message::ToggleLogPanel => {
+                self.log_panel_open = !self.log_panel_open;
+                Task::none()
+            }
             Message::ScanProgress {
                 session_id,
                 scanned,
@@ -805,9 +842,11 @@ impl ShellApp {
             Message::ScanFinished { session_id } => {
                 update::scan::handle_scan_finished(self, session_id)
             }
-            Message::ScanSshProbeFinished { session_id, report } => {
-                update::scan::handle_scan_ssh_probe_finished(self, session_id, report)
-            }
+            Message::ScanSshProbeFinished {
+                session_id,
+                report,
+                elapsed_ms,
+            } => update::scan::handle_scan_ssh_probe_finished(self, session_id, report, elapsed_ms),
             Message::CancelScan => update::scan::handle_cancel_scan(self),
             Message::SelectDevice(device_id) => {
                 update::network::handle_select_device(self, device_id)
@@ -832,6 +871,20 @@ impl ShellApp {
             Message::ShowSshReadyResults => {
                 if self.scan_result_filter != ScanResultFilter::SshReady {
                     self.scan_result_filter = ScanResultFilter::SshReady;
+                    update::scan::rebuild_visible_devices_from_online(self);
+                }
+                Task::none()
+            }
+            Message::ShowVerifiedResults => {
+                if self.scan_result_filter != ScanResultFilter::Verified {
+                    self.scan_result_filter = ScanResultFilter::Verified;
+                    update::scan::rebuild_visible_devices_from_online(self);
+                }
+                Task::none()
+            }
+            Message::ShowFailedResults => {
+                if self.scan_result_filter != ScanResultFilter::Failed {
+                    self.scan_result_filter = ScanResultFilter::Failed;
                     update::scan::rebuild_visible_devices_from_online(self);
                 }
                 Task::none()
@@ -866,7 +919,8 @@ impl ShellApp {
                 session_id,
                 ip,
                 status,
-            } => update::scan::handle_verify_result(self, session_id, ip, status),
+                credential,
+            } => update::scan::handle_verify_result(self, session_id, ip, status, credential),
             Message::VerifyComplete { session_id } => {
                 update::scan::handle_verify_complete(self, session_id)
             }

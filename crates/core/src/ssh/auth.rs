@@ -20,6 +20,9 @@ use super::{config, key_mgmt};
 
 pub const VERIFY_TIMEOUT: Duration = Duration::from_millis(1500);
 pub const VERIFY_CONCURRENCY: usize = 8;
+/// Scan verification benefits from checking many hosts at once; SSH handshakes
+/// are cheap and each attempt is bounded by `VERIFY_TIMEOUT`.
+pub const SCAN_VERIFY_CONCURRENCY: usize = 32;
 pub const LAUNCH_AUTH_TIMEOUT: Duration = Duration::from_secs(10);
 
 const SSH_PORT: u16 = 22;
@@ -328,6 +331,94 @@ pub async fn prepare_launch_auth_for_consumer(
     }
 }
 
+/// One `(username, password)` pair to try against scanned SSH hosts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifyCredentialPair {
+    pub username: String,
+    pub password: Option<String>,
+}
+
+/// Verifies scanned hosts on arbitrary SSH ports, trying each credential pair
+/// in order and stopping at the first successful login. Hosts are verified in
+/// parallel, bounded by `concurrency`.
+pub async fn verify_devices_multi<F>(
+    targets: &[(String, u16)],
+    credentials: &[VerifyCredentialPair],
+    concurrency: usize,
+    mut on_result: F,
+) -> Vec<(String, DeviceStatus)>
+where
+    F: FnMut(&str, DeviceStatus, Option<VerifyCredentialPair>),
+{
+    let semaphore = Arc::new(Semaphore::new(concurrency.max(1)));
+    let mut join_set = JoinSet::new();
+    let credentials = Arc::new(credentials.to_vec());
+
+    for (ip, port) in targets.iter().cloned() {
+        let semaphore = Arc::clone(&semaphore);
+        let credentials = Arc::clone(&credentials);
+
+        join_set.spawn(async move {
+            let _permit = semaphore.acquire_owned().await.ok();
+            let mut status = DeviceStatus::Denied;
+            let mut matched = None;
+
+            for credential in credentials.iter() {
+                let attempt = verify_target_status(
+                    &ip,
+                    port,
+                    &credential.username,
+                    credential.password.as_deref(),
+                )
+                .await;
+                match attempt {
+                    DeviceStatus::Ready => {
+                        status = DeviceStatus::Ready;
+                        matched = Some(credential.clone());
+                        break;
+                    }
+                    DeviceStatus::Error => status = DeviceStatus::Error,
+                    DeviceStatus::Denied => {}
+                    DeviceStatus::Untested => {}
+                }
+            }
+
+            (ip, status, matched)
+        });
+    }
+
+    let mut ordered = Vec::with_capacity(targets.len());
+    while let Some(result) = join_set.join_next().await {
+        if let Ok((ip, status, matched)) = result {
+            on_result(&ip, status, matched.clone());
+            ordered.push((ip, status));
+        }
+    }
+    ordered.sort_by(|left, right| left.0.cmp(&right.0));
+    ordered
+}
+
+async fn verify_target_status(
+    ip: &str,
+    port: u16,
+    username: &str,
+    password: Option<&str>,
+) -> DeviceStatus {
+    let password = password.map(str::trim).filter(|value| !value.is_empty());
+    match password {
+        Some(password) => map_verify_result_to_device_status(
+            verify_auth_outcome_on_port(ip, port, username, Some(password), VERIFY_TIMEOUT).await,
+            ip,
+            username,
+        ),
+        None => map_username_only_probe_status(
+            verify_username_only_probe_on_port(ip, port, username, VERIFY_TIMEOUT).await,
+            ip,
+            username,
+        ),
+    }
+}
+
 pub async fn verify_devices<F>(
     devices: &[Device],
     username: &str,
@@ -439,13 +530,21 @@ async fn connect_client(
     ip: &str,
     timeout: Duration,
 ) -> Result<Handle<VerificationClient>, SshError> {
+    connect_client_on_port(ip, SSH_PORT, timeout).await
+}
+
+async fn connect_client_on_port(
+    ip: &str,
+    port: u16,
+    timeout: Duration,
+) -> Result<Handle<VerificationClient>, SshError> {
     let known_hosts_path = store::known_hosts_path().map_err(|error| {
         SshError::HostKey(format!("unable to prepare ssh known_hosts path: {error}"))
     })?;
     let config = Arc::new(client_config(timeout));
-    let handler = VerificationClient::new(ip, SSH_PORT, known_hosts_path);
+    let handler = VerificationClient::new(ip, port, known_hosts_path);
 
-    client::connect(config, format!("{ip}:{SSH_PORT}"), handler).await
+    client::connect(config, format!("{ip}:{port}"), handler).await
 }
 
 async fn disconnect_client(
@@ -549,8 +648,17 @@ async fn verify_username_only_probe(
     username: &str,
     timeout: Duration,
 ) -> Result<UsernameOnlyProbeOutcome, SshError> {
+    verify_username_only_probe_on_port(ip, SSH_PORT, username, timeout).await
+}
+
+async fn verify_username_only_probe_on_port(
+    ip: &str,
+    port: u16,
+    username: &str,
+    timeout: Duration,
+) -> Result<UsernameOnlyProbeOutcome, SshError> {
     time::timeout(timeout, async move {
-        let mut client = connect_client(ip, timeout).await?;
+        let mut client = connect_client_on_port(ip, port, timeout).await?;
         let result = probe_username_only_authentication(&mut client, username).await;
         let _ = disconnect_client(client, "username-only probe complete").await;
         result
@@ -675,10 +783,20 @@ async fn verify_auth_outcome(
     password: Option<&str>,
     timeout: Duration,
 ) -> Result<AuthOutcome, SshError> {
+    verify_auth_outcome_on_port(ip, SSH_PORT, username, password, timeout).await
+}
+
+async fn verify_auth_outcome_on_port(
+    ip: &str,
+    port: u16,
+    username: &str,
+    password: Option<&str>,
+    timeout: Duration,
+) -> Result<AuthOutcome, SshError> {
     let password = password.map(str::trim).filter(|value| !value.is_empty());
 
     time::timeout(timeout, async move {
-        let mut client = connect_client(ip, timeout).await?;
+        let mut client = connect_client_on_port(ip, port, timeout).await?;
         let result = authenticate_client(&mut client, username, password).await;
         let _ = disconnect_client(client, "credential verification complete").await;
         result

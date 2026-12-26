@@ -17,6 +17,12 @@ where
     pub mac_address: Option<&'a str>,
     pub note: &'a str,
     pub diff: Option<DeviceDiffTag>,
+    /// Open SSH port and measured latency in milliseconds.
+    pub probe: Option<(u16, u32)>,
+    /// SSH banner captured during scanning.
+    pub banner: Option<&'a str>,
+    /// Username of the credential that verified successfully.
+    pub verified_username: Option<String>,
     pub on_note_input: Option<Box<dyn Fn(String) -> Message + 'a>>,
     pub on_copy_ip: Option<Message>,
     pub active_launcher_key: Option<&'static str>,
@@ -50,7 +56,6 @@ where
 const EMPTY_STATE_PANEL_WIDTH: f32 = 284.0;
 const EMPTY_STATE_DESCRIPTION_WIDTH: f32 = 240.0;
 const EMPTY_STATE_ICON_EDGE: f32 = 68.0;
-const QUICK_CONNECT_PANEL_WIDTH: f32 = 320.0;
 const QUICK_CONNECT_ICON_EDGE: f32 = 36.0;
 
 pub fn view<'a, Message>(
@@ -182,10 +187,10 @@ fn detail_idle_title(app_language: AppLanguage) -> &'static str {
 fn detail_idle_description(app_language: AppLanguage) -> String {
     match app_language {
         AppLanguage::Chinese => {
-            String::from("选择左侧网卡后开始扫描，结果面板会自动联动展示设备详情。")
+            String::from("选择上方网卡后开始扫描，设备详情会在这里展示。")
         }
         AppLanguage::English => String::from(
-            "Select a network on the left to begin scanning. Device details will update here automatically.",
+            "Select a network adapter above to begin scanning. Device details will appear here.",
         ),
     }
 }
@@ -331,7 +336,7 @@ fn detail_no_selection_eyebrow(app_language: AppLanguage) -> &'static str {
 
 fn detail_no_selection_title(app_language: AppLanguage) -> &'static str {
     match app_language {
-        AppLanguage::Chinese => "请选择左侧设备",
+        AppLanguage::Chinese => "请选择设备",
         AppLanguage::English => "Select A Device",
     }
 }
@@ -504,6 +509,9 @@ where
         mac_address,
         note,
         diff,
+        probe,
+        banner,
+        verified_username,
         on_note_input,
         on_copy_ip,
         active_launcher_key,
@@ -513,7 +521,7 @@ where
         on_mobaxterm,
         on_docker,
         on_rustdesk,
-        on_close: _on_close,
+        on_close,
     } = state;
 
     let launchers = column![
@@ -625,7 +633,7 @@ where
         );
     }
 
-    let header_row = row![
+    let mut header_row = row![
         device_icon(device.identity_kind, false),
         header_copy,
         on_copy_ip
@@ -636,7 +644,51 @@ where
     .align_y(Alignment::Center)
     .width(Fill);
 
+    if let Some(on_close) = on_close {
+        header_row = header_row.push(
+            button(icons::centered(
+                Glyph::Close,
+                16.0,
+                12.0,
+                colors::rgb(0x9C, 0xA3, 0xAF),
+            ))
+            .padding(4)
+            .style(theme::styles::close_button)
+            .on_press(on_close),
+        );
+    }
+
     let mut quick_connect_section = column![header_row].spacing(10).width(Fill);
+
+    if let Some((port, latency_ms)) = probe {
+        let mut chips = row![
+            detail_info_chip(format!("SSH {port}")),
+            detail_info_chip(format!("{latency_ms} ms")),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center);
+        if let Some(username) = verified_username.as_deref().filter(|value| !value.trim().is_empty()) {
+            let label = match app_language {
+                AppLanguage::Chinese => format!("已命中凭据：{username}"),
+                AppLanguage::English => format!("Verified with {username}"),
+            };
+            chips = chips.push(detail_info_chip(label));
+        }
+        quick_connect_section = quick_connect_section.push(chips);
+    }
+
+    if let Some(banner) = banner.filter(|value| !value.trim().is_empty()) {
+        quick_connect_section = quick_connect_section.push(
+            container(
+                text(banner.trim())
+                    .size(10)
+                    .font(fonts::body())
+                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+                    .style(|theme: &Theme| theme::text_muted(theme)),
+            )
+            .width(Fill),
+        );
+    }
 
     if let Some(on_note_input) = on_note_input {
         let placeholder = match app_language {
@@ -672,7 +724,7 @@ where
         .push(launchers);
 
     container(quick_connect_section)
-        .width(Length::Fixed(QUICK_CONNECT_PANEL_WIDTH))
+        .width(Fill)
         .padding(iced::Padding {
             top: 16.0,
             right: 20.0,
@@ -680,6 +732,28 @@ where
             left: 20.0,
         })
         .into()
+}
+
+fn detail_info_chip<'a, Message: 'a>(label: String) -> Element<'a, Message> {
+    container(
+        text(label)
+            .size(10)
+            .font(fonts::body())
+            .wrapping(iced::widget::text::Wrapping::None)
+            .style(|theme: &Theme| theme::text_muted(theme)),
+    )
+    .padding([3, 7])
+    .style(|theme: &Theme| {
+        let palette = colors::palette(theme);
+        container::Style::default()
+            .background(palette.input)
+            .border(iced::Border {
+                color: palette.border,
+                width: 1.0,
+                radius: border::radius(999),
+            })
+    })
+    .into()
 }
 
 fn detail_diff_badge<'a, Message: 'a>(

@@ -7,17 +7,44 @@ use ssh_core::credential::store::{AppPaths, ToolKind};
 use ssh_core::docker::Container;
 use ssh_core::network::NetworkInterface;
 use ssh_core::scanner::{Device, LayeredScanDevice, NeighborEvidence};
+use ssh_core::ssh::auth::VerifyCredentialPair;
 use tokio_util::sync::CancellationToken;
 use ui::theme::{AppLanguage, ThemeMode};
 
 use crate::visual_check::VisualScene;
-use crate::workspace_data::{ScanComparison, ScanHistoryEntry};
+use crate::workspace_data::{self, ScanComparison, ScanHistoryEntry};
+
+pub(super) const RUN_LOG_LIMIT: usize = 200;
+
+/// Probe metadata captured for an SSH-reachable host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct HostProbeInfo {
+    pub(super) port: u16,
+    pub(super) latency_ms: u32,
+    pub(super) banner: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RunLogTone {
+    Info,
+    Success,
+    Warning,
+    Error,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct RunLogEntry {
+    pub(super) time_ms: i64,
+    pub(super) tone: RunLogTone,
+    pub(super) text: String,
+}
 
 pub(super) enum ActiveModal {
     HelpGuide,
     CredentialManagement,
     DockerSelect(DockerModalState),
     ScanHistory,
+    DeviceDetail,
 }
 
 /// Snapshot of the live results that is temporarily replaced while the user
@@ -36,6 +63,7 @@ pub(super) struct LiveSnapshot {
     pub(super) pending_history_finalize: bool,
     pub(super) scan_network_name: Option<String>,
     pub(super) scan_subnet: Option<String>,
+    pub(super) probe_info_by_ip: HashMap<String, HostProbeInfo>,
 }
 
 pub(super) struct DockerModalState {
@@ -206,6 +234,8 @@ pub(super) enum VerifyCredentialInput {
 pub(super) enum ScanResultFilter {
     AllOnline,
     SshReady,
+    Verified,
+    Failed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -255,6 +285,15 @@ pub struct ShellApp {
     pub(super) scan_subnet: Option<String>,
     pub(super) scan_finished_at: Option<i64>,
     pub(super) scan_duration_ms: Option<u64>,
+    pub(super) scan_probe_elapsed_ms: Option<u64>,
+    pub(super) scan_total_targets: Option<usize>,
+    pub(super) scan_target_input: String,
+    pub(super) scan_ports_input: String,
+    pub(super) scan_concurrency_input: String,
+    pub(super) probe_info_by_ip: HashMap<String, HostProbeInfo>,
+    pub(super) verified_credentials_by_ip: HashMap<String, VerifyCredentialPair>,
+    pub(super) run_logs: Vec<RunLogEntry>,
+    pub(super) log_panel_open: bool,
     pub(super) search_query: String,
     pub(super) device_notes: BTreeMap<String, String>,
     pub(super) history: Vec<ScanHistoryEntry>,
@@ -299,6 +338,18 @@ pub struct ShellApp {
 }
 
 impl ShellApp {
+    pub(super) fn push_run_log(&mut self, tone: RunLogTone, text: impl Into<String>) {
+        self.run_logs.push(RunLogEntry {
+            time_ms: workspace_data::now_unix_millis(),
+            tone,
+            text: text.into(),
+        });
+        if self.run_logs.len() > RUN_LOG_LIMIT {
+            let overflow = self.run_logs.len() - RUN_LOG_LIMIT;
+            self.run_logs.drain(0..overflow);
+        }
+    }
+
     pub fn linux_custom_chrome(&self) -> platform::window::LinuxCustomChrome {
         #[cfg(target_os = "linux")]
         {

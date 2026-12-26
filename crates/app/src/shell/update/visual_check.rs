@@ -14,14 +14,15 @@ use crate::visual_check::{
 
 use crate::workspace_data::{self, HistoryDevice, ScanHistoryEntry};
 
+use super::super::state::{HostProbeInfo, RunLogTone};
 use super::super::{
     ActiveModal, DockerModalState, Notice, NoticeTone, ScanResultFilter, ShellApp,
     VisualCheckRuntime, VisualCheckStage,
 };
 
-const VISUAL_CHECK_WINDOW_WIDTH: f32 = 1050.0;
-const VISUAL_CHECK_WINDOW_HEIGHT: f32 = 730.0;
-const VISUAL_CHECK_HELP_WINDOW_HEIGHT: f32 = 1100.0;
+const VISUAL_CHECK_WINDOW_WIDTH: f32 = 1180.0;
+const VISUAL_CHECK_WINDOW_HEIGHT: f32 = 840.0;
+const VISUAL_CHECK_HELP_WINDOW_HEIGHT: f32 = 1120.0;
 const VISUAL_CHECK_SETTLING_FRAMES: u8 = 2;
 const VISUAL_CHECK_HELP_SETTLING_FRAMES: u8 = 4;
 const VISUAL_CHECK_RESIZE_FALLBACK_FRAMES: u8 = 3;
@@ -256,6 +257,19 @@ fn apply_visual_scene_preset(app: &mut ShellApp, preset: VisualScenePreset) {
     app.scan_subnet = None;
     app.history = Vec::new();
     app.device_notes.clear();
+    app.scan_probe_elapsed_ms = None;
+    app.scan_total_targets = None;
+    app.probe_info_by_ip.clear();
+    app.verified_credentials_by_ip.clear();
+    app.run_logs.clear();
+    app.log_panel_open = true;
+    app.scan_ports_input = String::from("22");
+    app.scan_concurrency_input = String::from("256");
+    let target_input = app
+        .selected_network()
+        .map(|network| network.ip_range.clone())
+        .unwrap_or_default();
+    app.scan_target_input = target_input;
     // Sample devices represent a finished scan, so treat their SSH port as open.
     let visual_ssh_status = if preset.has_scanned {
         SshPortProbeStatus::Open
@@ -316,7 +330,13 @@ fn apply_visual_scene_preset(app: &mut ShellApp, preset: VisualScenePreset) {
     app.network_dropdown_open = false;
     app.user_dropdown_open = false;
     app.active_modal = match preset.modal {
-        VisualModalPreset::None => None,
+        VisualModalPreset::None => {
+            if app.selected_device_id.is_some() && preset.has_scanned && !preset.is_scanning {
+                Some(ActiveModal::DeviceDetail)
+            } else {
+                None
+            }
+        }
         VisualModalPreset::Help {
             show_rustdesk_section,
         } => {
@@ -420,7 +440,7 @@ fn seed_visual_check_context(app: &mut ShellApp) {
         duration_ms: 2530,
         network_id,
         network_name,
-        subnet,
+        subnet: subnet.clone(),
         devices: older_devices,
     };
 
@@ -434,6 +454,79 @@ fn seed_visual_check_context(app: &mut ShellApp) {
     app.scan_subnet = network.as_ref().map(|item| item.ip_range.clone());
     app.current_history_entry_id = Some(current_entry.id.clone());
     app.history = vec![current_entry, previous_entry, older_entry];
+    app.scan_probe_elapsed_ms = Some(1840);
+    app.scan_total_targets = Some(508);
+    if !subnet.is_empty() {
+        app.scan_target_input = subnet.clone();
+    }
+
+    let banners = [
+        "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.19",
+        "SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.10",
+        "SSH-2.0-dropbear_2022.83",
+        "SSH-2.0-OpenSSH_9.3",
+    ];
+    let device_ips = app
+        .online_devices
+        .iter()
+        .map(|layered| layered.device.ip.clone())
+        .collect::<Vec<_>>();
+    for (index, ip) in device_ips.into_iter().enumerate() {
+        app.probe_info_by_ip.insert(
+            ip,
+            HostProbeInfo {
+                port: 22,
+                latency_ms: 10 + (index as u32) * 7,
+                banner: banners.get(index % banners.len()).map(|text| (*text).to_string()),
+            },
+        );
+    }
+
+    let now_ms = workspace_data::now_unix_millis();
+    let log_texts = match app.app_language {
+        ui::theme::AppLanguage::Chinese => vec![
+            (RunLogTone::Info, format!("开始扫描 {subnet} · 端口 22 · 并发 256")),
+            (RunLogTone::Info, String::from("网络发现与端口探测并行进行中")),
+            (RunLogTone::Success, format!("发现 {} 台在线设备", app.online_devices.len())),
+            (RunLogTone::Success, String::from("扫描完成：SSH 端口 22 可达")),
+        ],
+        ui::theme::AppLanguage::English => vec![
+            (RunLogTone::Info, format!("Scan started {subnet} · ports 22 · concurrency 256")),
+            (RunLogTone::Info, String::from("Neighbor discovery and port probe running in parallel")),
+            (RunLogTone::Success, format!("{} online devices found", app.online_devices.len())),
+            (RunLogTone::Success, String::from("Scan finished: SSH port 22 reachable")),
+        ],
+    };
+    let log_count = log_texts.len();
+    for (index, (tone, text)) in log_texts.into_iter().enumerate() {
+        app.run_logs.push(super::super::state::RunLogEntry {
+            time_ms: now_ms - ((log_count - index) as i64) * 420,
+            tone,
+            text,
+        });
+    }
+
+    let verified_username = if app.ssh_username.trim().is_empty() {
+        String::from("jetson")
+    } else {
+        app.ssh_username.clone()
+    };
+    let verified_password = if app.password.trim().is_empty() {
+        Some(String::from("yahboom"))
+    } else {
+        Some(app.password.clone())
+    };
+    for layered in &app.online_devices {
+        if layered.device.status == ssh_core::scanner::DeviceStatus::Ready {
+            app.verified_credentials_by_ip.insert(
+                layered.device.ip.clone(),
+                ssh_core::ssh::auth::VerifyCredentialPair {
+                    username: verified_username.clone(),
+                    password: verified_password.clone(),
+                },
+            );
+        }
+    }
 
     if let Some(first) = app.online_devices.first() {
         app.device_notes.insert(

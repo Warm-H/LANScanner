@@ -332,28 +332,18 @@ pub fn dropdown_menu(theme: &Theme) -> menu::Style {
 pub fn dropdown_trigger(theme: &Theme, status: button::Status, is_open: bool) -> button::Style {
     let palette = colors::palette(theme);
     let is_dark = palette.card == colors::DARK.card;
-    let background = if is_dark {
-        if is_open {
-            rgba(0x3F, 0x3F, 0x46, 1.0)
+    let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+    let (background, border_color) = if is_dark {
+        let bg = if is_open || hovered {
+            rgba(0x14, 0x1C, 0x2C, 1.0)
         } else {
-            match status {
-                button::Status::Pressed => rgba(0x3F, 0x3F, 0x46, 1.0),
-                button::Status::Hovered => rgba(0x3F, 0x3F, 0x46, 1.0),
-                button::Status::Disabled => rgba(0x27, 0x27, 0x2A, 0.60),
-                button::Status::Active => rgba(0x27, 0x27, 0x2A, 1.0),
-            }
-        }
+            rgba(0x0D, 0x13, 0x20, 1.0)
+        };
+        (bg, rgba(0xFF, 0xFF, 0xFF, 0.14))
+    } else if is_open || hovered {
+        (rgba(0xF8, 0xFA, 0xFC, 1.0), rgba(0xCF, 0xD8, 0xE3, 1.0))
     } else {
-        if is_open {
-            rgba(0xEA, 0xEC, 0xEF, 1.0)
-        } else {
-            match status {
-                button::Status::Pressed => rgba(0xEA, 0xEC, 0xEF, 1.0),
-                button::Status::Hovered => rgba(0xEA, 0xEC, 0xEF, 1.0),
-                button::Status::Disabled => rgba(0xF4, 0xF5, 0xF7, 0.70),
-                button::Status::Active => rgba(0xF4, 0xF5, 0xF7, 1.0),
-            }
-        }
+        (rgba(0xFF, 0xFF, 0xFF, 1.0), rgba(0xDF, 0xE4, 0xEB, 1.0))
     };
 
     button::Style {
@@ -362,12 +352,12 @@ pub fn dropdown_trigger(theme: &Theme, status: button::Status, is_open: bool) ->
         text_color: if is_dark {
             palette.text
         } else {
-            LIGHT_BODY_TEXT
+            colors::rgb(0x0F, 0x17, 0x2A)
         },
         border: Border {
-            color: iced::Color::TRANSPARENT,
-            width: 0.0,
-            radius: border::radius(12),
+            color: border_color,
+            width: 1.0,
+            radius: border::radius(10),
         },
         shadow: Shadow::default(),
     }

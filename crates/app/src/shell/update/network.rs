@@ -38,6 +38,10 @@ pub(super) fn handle_select_network(app: &mut ShellApp, network_id: String) -> T
         return Task::none();
     }
     app.selected_network_id = Some(network_id);
+    // Follow the newly selected adapter's subnet in the target input.
+    if let Some(ip_range) = app.selected_network().map(|network| network.ip_range.clone()) {
+        app.scan_target_input = ip_range;
+    }
     // Results from the previous interface belong to another subnet.
     super::scan_impl::clear_scan_results(app);
     Task::none()
@@ -60,6 +64,7 @@ pub(super) fn handle_network_dropdown_closed(app: &mut ShellApp) -> Task<Message
 pub(super) fn handle_select_device(app: &mut ShellApp, device_id: String) -> Task<Message> {
     if app.devices.iter().any(|device| device.id == device_id) {
         app.selected_device_id = Some(device_id);
+        app.active_modal = Some(super::super::ActiveModal::DeviceDetail);
     }
 
     Task::none()
@@ -67,6 +72,9 @@ pub(super) fn handle_select_device(app: &mut ShellApp, device_id: String) -> Tas
 
 pub(super) fn handle_close_detail(app: &mut ShellApp) -> Task<Message> {
     app.selected_device_id = None;
+    if matches!(app.active_modal, Some(super::super::ActiveModal::DeviceDetail)) {
+        app.active_modal = None;
+    }
     Task::none()
 }
 
@@ -101,6 +109,12 @@ pub(super) fn apply_networks(app: &mut ShellApp, networks: Vec<NetworkInterface>
     app.networks_signature = signature;
     app.selected_network_id = next_selected_id;
     app.networks = networks;
+
+    if (selection_changed || app.scan_target_input.trim().is_empty())
+        && let Some(ip_range) = app.selected_network().map(|network| network.ip_range.clone())
+    {
+        app.scan_target_input = ip_range;
+    }
 
     if selection_changed && app.viewing_history.is_none() {
         // The interface changed under us (e.g. Wi-Fi reconnected): never show
