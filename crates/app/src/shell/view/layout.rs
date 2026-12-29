@@ -11,9 +11,9 @@ use crate::message::Message;
 
 use super::super::{ActiveModal, AppPage, ShellApp};
 use super::dropdown_metrics::{
-    CONTENT_BOTTOM_PADDING, CONTENT_SIDE_PADDING, CONTENT_TOP_PADDING,
-    credential_dropdown_left, credential_dropdown_top, credential_dropdown_width,
-    scan_dropdown_left, scan_dropdown_top, scan_dropdown_width,
+    CONTENT_BOTTOM_PADDING, CONTENT_SIDE_PADDING, CONTENT_TOP_PADDING, credential_dropdown_left,
+    credential_dropdown_top, credential_dropdown_width, scan_dropdown_left, scan_dropdown_top,
+    scan_dropdown_width,
 };
 use super::resize_overlay::window_resize_overlay;
 use super::style::{canvas, canvas_dark, is_dark};
@@ -41,6 +41,7 @@ pub(super) fn view(app: &ShellApp) -> Element<'_, Message> {
             active_tab,
             status_label,
             status_busy,
+            Message::OpenHelpModal,
             Message::ShowScanPage,
             Message::ShowHistoryPage,
             Message::ShowCredentialsPage,
@@ -56,6 +57,7 @@ pub(super) fn view(app: &ShellApp) -> Element<'_, Message> {
             active_tab,
             status_label,
             status_busy,
+            Message::OpenHelpModal,
             Message::ShowScanPage,
             Message::ShowHistoryPage,
             Message::ShowCredentialsPage,
@@ -314,31 +316,30 @@ fn credential_dropdown_affordance(app: &ShellApp) -> Element<'_, Message> {
     };
 
     let content = icons::centered(chevron, 30.0, 14.0, tone);
-    let mut affordance = button(content)
-        .width(Fill)
-        .height(Fill)
-        .padding(0)
-        .style(move |theme: &Theme, status| {
-            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            let dark = is_dark(theme);
-            button::Style {
-                snap: false,
-                background: Some(iced::Background::Color(
-                    if hovered && !is_disabled {
+    let mut affordance =
+        button(content)
+            .width(Fill)
+            .height(Fill)
+            .padding(0)
+            .style(move |theme: &Theme, status| {
+                let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+                let dark = is_dark(theme);
+                button::Style {
+                    snap: false,
+                    background: Some(iced::Background::Color(if hovered && !is_disabled {
                         colors::rgba(0x6C, 0x5C, 0xE7, if dark { 0.20 } else { 0.10 })
                     } else {
                         iced::Color::TRANSPARENT
+                    })),
+                    text_color: tone,
+                    border: iced::Border {
+                        color: iced::Color::TRANSPARENT,
+                        width: 0.0,
+                        radius: iced::border::radius(8),
                     },
-                )),
-                text_color: tone,
-                border: iced::Border {
-                    color: iced::Color::TRANSPARENT,
-                    width: 0.0,
-                    radius: iced::border::radius(8),
-                },
-                shadow: iced::Shadow::default(),
-            }
-        });
+                    shadow: iced::Shadow::default(),
+                }
+            });
 
     if let Some(message) = on_toggle {
         affordance = affordance.on_press(message);

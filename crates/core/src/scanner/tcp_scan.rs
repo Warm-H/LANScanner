@@ -244,6 +244,7 @@ async fn connect_once(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_probe_round<F>(
     local_ip: Ipv4Addr,
     targets: Arc<Vec<Ipv4Addr>>,
@@ -510,7 +511,6 @@ struct ProbeRoundResult {
     retry_hosts: Vec<Ipv4Addr>,
 }
 
-
 /// Expands a target IPv4 subnet into concrete host addresses, excluding the
 /// network/broadcast addresses and the local host itself.
 fn expand_probe_hosts(subnet: Ipv4Net, local_ip: Ipv4Addr) -> Vec<Ipv4Addr> {
@@ -673,6 +673,7 @@ impl Default for TargetOutcome {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_target_batch<F>(
     local_ip: Ipv4Addr,
     targets: Arc<Vec<(Ipv4Addr, u16)>>,
@@ -895,7 +896,10 @@ fn build_port_scan_report(
 
     findings.sort_by_key(|finding| {
         (
-            finding.ip.parse::<Ipv4Addr>().unwrap_or(Ipv4Addr::UNSPECIFIED),
+            finding
+                .ip
+                .parse::<Ipv4Addr>()
+                .unwrap_or(Ipv4Addr::UNSPECIFIED),
             finding.port,
         )
     });

@@ -370,21 +370,6 @@ fn should_retry_linux_window_sync(
     should_sync_linux_window_runtime(runtime)
 }
 
-#[cfg(not(target_os = "linux"))]
-fn should_sync_linux_window_runtime(
-    _runtime: Option<&platform_window::LinuxWindowRuntime>,
-) -> bool {
-    false
-}
-
-#[cfg(not(target_os = "linux"))]
-fn should_retry_linux_window_sync(
-    _runtime: Option<&platform_window::LinuxWindowRuntime>,
-    _attempt: u8,
-) -> bool {
-    false
-}
-
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use platform::window::{LinuxWindowBackend, LinuxWindowRuntime};

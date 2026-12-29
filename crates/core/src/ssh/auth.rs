@@ -442,7 +442,6 @@ where
         let semaphore = Arc::clone(&semaphore);
         let username = username.clone();
         let password = password.clone();
-        let mode = mode;
 
         join_set.spawn(async move {
             let _permit = semaphore.acquire_owned().await.ok();

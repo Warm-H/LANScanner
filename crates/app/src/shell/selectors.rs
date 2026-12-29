@@ -116,11 +116,16 @@ impl ShellApp {
     /// Credential used for launching external tools: prefers the credential
     /// that actually passed verification for this host, otherwise falls back
     /// to the first token of the input fields.
-    pub(super) fn launch_credential_for(&self, device_ip: &str) -> Option<(String, Option<String>)> {
+    pub(super) fn launch_credential_for(
+        &self,
+        device_ip: &str,
+    ) -> Option<(String, Option<String>)> {
         if let Some(verified) = self.verified_credentials_by_ip.get(device_ip) {
             return Some((verified.username.clone(), verified.password.clone()));
         }
-        let username = split_credential_tokens(&self.ssh_username).into_iter().next()?;
+        let username = split_credential_tokens(&self.ssh_username)
+            .into_iter()
+            .next()?;
         let password = split_credential_tokens(&self.password).into_iter().next();
         Some((username, password))
     }
@@ -142,5 +147,19 @@ impl ShellApp {
 
         let password = self.vnc_password.trim();
         (!password.is_empty()).then_some(password.to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_credential_tokens;
+
+    #[test]
+    fn splits_and_dedupes_credential_tokens() {
+        assert_eq!(
+            split_credential_tokens("root, admin，root; pi\n"),
+            vec!["root", "admin", "pi"]
+        );
+        assert!(split_credential_tokens("  ,; ").is_empty());
     }
 }

@@ -158,12 +158,8 @@ fn vscode_code_exe_candidate(vscode_path: &Path) -> Option<PathBuf> {
         return None;
     }
 
-    let Some(bin_dir) = vscode_path.parent() else {
-        return None;
-    };
-    let Some(install_root) = bin_dir.parent() else {
-        return None;
-    };
+    let bin_dir = vscode_path.parent()?;
+    let install_root = bin_dir.parent()?;
     let candidate = install_root.join("Code.exe");
     candidate.is_file().then_some(candidate)
 }

@@ -118,7 +118,7 @@ pub fn prepare_private_key_for_external_use(
 
     #[cfg(windows)]
     {
-        return prepare_windows_user_key_for_external_use(path);
+        prepare_windows_user_key_for_external_use(path)
     }
 
     #[cfg(not(windows))]

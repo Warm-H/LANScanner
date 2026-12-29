@@ -186,9 +186,7 @@ fn detail_idle_title(app_language: AppLanguage) -> &'static str {
 
 fn detail_idle_description(app_language: AppLanguage) -> String {
     match app_language {
-        AppLanguage::Chinese => {
-            String::from("选择上方网卡后开始扫描，设备详情会在这里展示。")
-        }
+        AppLanguage::Chinese => String::from("选择上方网卡后开始扫描，设备详情会在这里展示。"),
         AppLanguage::English => String::from(
             "Select a network adapter above to begin scanning. Device details will appear here.",
         ),
@@ -293,9 +291,9 @@ fn detail_empty_results_title(app_language: AppLanguage) -> &'static str {
 
 fn detail_empty_results_description(app_language: AppLanguage) -> String {
     match app_language {
-        AppLanguage::Chinese => {
-            String::from("这个网段里没有发现在线主机。请确认所选网卡是否为真实局域网接口，或稍后重新扫描。")
-        }
+        AppLanguage::Chinese => String::from(
+            "这个网段里没有发现在线主机。请确认所选网卡是否为真实局域网接口，或稍后重新扫描。",
+        ),
         AppLanguage::English => String::from(
             "No online hosts were found on this subnet. Make sure you picked a real LAN interface, or scan again later.",
         ),
@@ -607,8 +605,7 @@ where
                 .font(fonts::semibold())
                 .size(15)
                 .style(|theme: &Theme| theme::text_primary(theme)),
-            diff
-                .map(|tag| detail_diff_badge(tag, app_language))
+            diff.map(|tag| detail_diff_badge(tag, app_language))
                 .unwrap_or_else(|| container(text("")).width(0).into()),
         ]
         .spacing(6)
@@ -667,7 +664,10 @@ where
         ]
         .spacing(6)
         .align_y(Alignment::Center);
-        if let Some(username) = verified_username.as_deref().filter(|value| !value.trim().is_empty()) {
+        if let Some(username) = verified_username
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+        {
             let label = match app_language {
                 AppLanguage::Chinese => format!("已命中凭据：{username}"),
                 AppLanguage::English => format!("Verified with {username}"),
@@ -696,7 +696,7 @@ where
             AppLanguage::English => "Add a note, e.g. Living-room Raspberry Pi",
         };
         let input = text_input(placeholder, note)
-            .on_input(move |value| on_note_input(value))
+            .on_input(on_note_input)
             .padding([8, 10])
             .size(12)
             .font(fonts::body())
@@ -784,12 +784,9 @@ fn detail_diff_badge<'a, Message: 'a>(
     .into()
 }
 
-fn copy_ip_button<'a, Message: 'a>(
-    app_language: AppLanguage,
-    on_press: Message,
-) -> Element<'a, Message>
+fn copy_ip_button<'a, Message>(app_language: AppLanguage, on_press: Message) -> Element<'a, Message>
 where
-    Message: Clone,
+    Message: Clone + 'a,
 {
     let label = match app_language {
         AppLanguage::Chinese => "复制 IP",
@@ -798,14 +795,17 @@ where
     button(
         row![
             icons::centered(Glyph::Copy, 14.0, 11.0, colors::rgb(0x4B, 0x55, 0x63)),
-            text(label).font(fonts::body()).size(11).style(|theme: &Theme| {
-                let palette = colors::palette(theme);
-                if palette.card == colors::DARK.card {
-                    theme::text_primary(theme)
-                } else {
-                    theme::solid_text(colors::rgb(0x4B, 0x55, 0x63))
-                }
-            }),
+            text(label)
+                .font(fonts::body())
+                .size(11)
+                .style(|theme: &Theme| {
+                    let palette = colors::palette(theme);
+                    if palette.card == colors::DARK.card {
+                        theme::text_primary(theme)
+                    } else {
+                        theme::solid_text(colors::rgb(0x4B, 0x55, 0x63))
+                    }
+                }),
         ]
         .spacing(5)
         .align_y(Alignment::Center),
@@ -1203,38 +1203,4 @@ fn state_tag<'a, Message: 'a>(
             })
     })
     .into()
-}
-
-fn launcher_state_badge<'a, Message: 'a>(
-    label: &'static str,
-    tone: iced::Color,
-    background: iced::Color,
-) -> Element<'a, Message> {
-    let glyph = match label {
-        "处理中" | "Processing" => Glyph::Pending,
-        "稍后可用" | "Locked" => Glyph::Lock,
-        "不可用" | "Unavailable" => Glyph::Close,
-        _ => Glyph::Check,
-    };
-
-    container(icons::centered_compact(glyph, 16.0, 8.0, tone))
-        .width(22)
-        .height(22)
-        .center_x(Length::Fixed(22.0))
-        .center_y(Length::Fixed(22.0))
-        .style(move |_| {
-            container::Style::default()
-                .background(background)
-                .border(iced::Border {
-                    color: colors::rgba(
-                        (tone.r * 255.0).round() as u8,
-                        (tone.g * 255.0).round() as u8,
-                        (tone.b * 255.0).round() as u8,
-                        0.26,
-                    ),
-                    width: 1.0,
-                    radius: border::radius(999),
-                })
-        })
-        .into()
 }

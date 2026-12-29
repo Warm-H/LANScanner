@@ -39,7 +39,10 @@ pub(super) fn handle_select_network(app: &mut ShellApp, network_id: String) -> T
     }
     app.selected_network_id = Some(network_id);
     // Follow the newly selected adapter's subnet in the target input.
-    if let Some(ip_range) = app.selected_network().map(|network| network.ip_range.clone()) {
+    if let Some(ip_range) = app
+        .selected_network()
+        .map(|network| network.ip_range.clone())
+    {
         app.scan_target_input = ip_range;
     }
     // Results from the previous interface belong to another subnet.
@@ -72,7 +75,10 @@ pub(super) fn handle_select_device(app: &mut ShellApp, device_id: String) -> Tas
 
 pub(super) fn handle_close_detail(app: &mut ShellApp) -> Task<Message> {
     app.selected_device_id = None;
-    if matches!(app.active_modal, Some(super::super::ActiveModal::DeviceDetail)) {
+    if matches!(
+        app.active_modal,
+        Some(super::super::ActiveModal::DeviceDetail)
+    ) {
         app.active_modal = None;
     }
     Task::none()
@@ -92,13 +98,12 @@ pub(super) fn apply_networks(app: &mut ShellApp, networks: Vec<NetworkInterface>
         .and_then(|selected_id| networks.iter().find(|iface| iface.id == selected_id))
         .cloned()
         .or_else(|| {
-            super::super::network_meta::preferred_network_id(&networks)
-                .and_then(|preferred_id| {
-                    networks
-                        .iter()
-                        .find(|iface| iface.id == preferred_id)
-                        .cloned()
-                })
+            super::super::network_meta::preferred_network_id(&networks).and_then(|preferred_id| {
+                networks
+                    .iter()
+                    .find(|iface| iface.id == preferred_id)
+                    .cloned()
+            })
         })
         .or_else(|| networks.first().cloned());
 
@@ -111,7 +116,9 @@ pub(super) fn apply_networks(app: &mut ShellApp, networks: Vec<NetworkInterface>
     app.networks = networks;
 
     if (selection_changed || app.scan_target_input.trim().is_empty())
-        && let Some(ip_range) = app.selected_network().map(|network| network.ip_range.clone())
+        && let Some(ip_range) = app
+            .selected_network()
+            .map(|network| network.ip_range.clone())
     {
         app.scan_target_input = ip_range;
     }

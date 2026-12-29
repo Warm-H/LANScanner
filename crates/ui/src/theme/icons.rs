@@ -630,8 +630,8 @@ fn glyph_bytes(kind: Glyph) -> &'static [u8] {
 }
 
 fn cached_glyph_handle(kind: Glyph) -> svg::Handle {
-    const INIT: std::sync::OnceLock<svg::Handle> = std::sync::OnceLock::new();
-    static HANDLES: [std::sync::OnceLock<svg::Handle>; 48] = [INIT; 48];
+    static HANDLES: [std::sync::OnceLock<svg::Handle>; 48] =
+        [const { std::sync::OnceLock::new() }; 48];
 
     HANDLES[kind as usize]
         .get_or_init(|| svg::Handle::from_memory(glyph_bytes(kind)))
@@ -639,10 +639,82 @@ fn cached_glyph_handle(kind: Glyph) -> svg::Handle {
 }
 
 fn cached_asset_handle(kind: AssetGlyph) -> svg::Handle {
-    const INIT: std::sync::OnceLock<svg::Handle> = std::sync::OnceLock::new();
-    static HANDLES: [std::sync::OnceLock<svg::Handle>; 2] = [INIT; 2];
+    static HANDLES: [std::sync::OnceLock<svg::Handle>; 2] =
+        [const { std::sync::OnceLock::new() }; 2];
 
     HANDLES[kind as usize]
         .get_or_init(|| svg::Handle::from_memory(asset_bytes(kind)))
         .clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_glyph_maps_to_a_valid_svg_document() {
+        let glyphs = [
+            Glyph::Sun,
+            Glyph::Moon,
+            Glyph::Help,
+            Glyph::Languages,
+            Glyph::Lock,
+            Glyph::SlidersHorizontal,
+            Glyph::Pencil,
+            Glyph::KeyRound,
+            Glyph::Plus,
+            Glyph::Trash,
+            Glyph::Radar,
+            Glyph::Refresh,
+            Glyph::Search,
+            Glyph::Minimize,
+            Glyph::Maximize,
+            Glyph::Restore,
+            Glyph::Close,
+            Glyph::Check,
+            Glyph::CircleCheck,
+            Glyph::Pending,
+            Glyph::CircleX,
+            Glyph::ChevronDown,
+            Glyph::ChevronUp,
+            Glyph::Network,
+            Glyph::Wifi,
+            Glyph::Ethernet,
+            Glyph::Docker,
+            Glyph::Laptop,
+            Glyph::Server,
+            Glyph::Desktop,
+            Glyph::Code,
+            Glyph::Display,
+            Glyph::Terminal,
+            Glyph::Spinner1,
+            Glyph::Spinner2,
+            Glyph::Spinner3,
+            Glyph::Spinner4,
+            Glyph::GitHub,
+            Glyph::History,
+            Glyph::Download,
+            Glyph::Copy,
+            Glyph::ArrowLeft,
+            Glyph::ScanLine,
+            Glyph::Zap,
+            Glyph::FileText,
+            Glyph::Settings,
+            Glyph::Activity,
+            Glyph::ChevronRight,
+        ];
+        assert_eq!(glyphs.len(), 48);
+        for glyph in glyphs {
+            let bytes = glyph_bytes(glyph);
+            let text = std::str::from_utf8(bytes).expect("glyph svg must be utf-8");
+            assert!(
+                text.contains("<svg"),
+                "glyph {glyph:?} is not an svg document"
+            );
+            assert!(
+                text.contains("currentColor"),
+                "glyph {glyph:?} must use currentColor"
+            );
+        }
+    }
 }

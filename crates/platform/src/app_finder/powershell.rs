@@ -8,7 +8,9 @@ pub(super) fn decode_windows_powershell_output(bytes: &[u8]) -> String {
     if looks_like_utf16le(bytes) {
         let utf16_bytes = bytes.strip_prefix(&[0xFF, 0xFE]).unwrap_or(bytes);
         let utf16 = utf16_bytes
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
             .collect::<Vec<_>>();
         if let Ok(decoded) = String::from_utf16(&utf16) {

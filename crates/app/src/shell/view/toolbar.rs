@@ -101,30 +101,31 @@ fn search_input_style(theme: &Theme, _status: text_input::Status) -> text_input:
 pub(super) fn export_button<'a>(app: &'a ShellApp) -> Element<'a, Message> {
     let label = localized(app.app_language, "导出结果", "Export Results");
     let tone = accent(&app.theme());
-    let button: Element<'a, Message> = button(icons::centered(Glyph::Download, TOOLBAR_HEIGHT, 14.0, tone))
-        .width(Length::Fixed(TOOLBAR_HEIGHT))
-        .height(Length::Fixed(TOOLBAR_HEIGHT))
-        .padding(0)
-        .style(|theme: &Theme, status| {
-            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            button::Style {
-                snap: false,
-                background: Some(iced::Background::Color(if hovered {
-                    accent_soft(theme)
-                } else {
-                    surface_soft(theme)
-                })),
-                text_color: accent(theme),
-                border: iced::Border {
-                    color: iced::Color::TRANSPARENT,
-                    width: 0.0,
-                    radius: border::radius(12),
-                },
-                shadow: iced::Shadow::default(),
-            }
-        })
-        .on_press(Message::ExportResults)
-        .into();
+    let button: Element<'a, Message> =
+        button(icons::centered(Glyph::Download, TOOLBAR_HEIGHT, 14.0, tone))
+            .width(Length::Fixed(TOOLBAR_HEIGHT))
+            .height(Length::Fixed(TOOLBAR_HEIGHT))
+            .padding(0)
+            .style(|theme: &Theme, status| {
+                let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+                button::Style {
+                    snap: false,
+                    background: Some(iced::Background::Color(if hovered {
+                        accent_soft(theme)
+                    } else {
+                        surface_soft(theme)
+                    })),
+                    text_color: accent(theme),
+                    border: iced::Border {
+                        color: iced::Color::TRANSPARENT,
+                        width: 0.0,
+                        radius: border::radius(12),
+                    },
+                    shadow: iced::Shadow::default(),
+                }
+            })
+            .on_press(Message::ExportResults)
+            .into();
 
     tooltip(
         button,
@@ -196,10 +197,8 @@ pub(super) fn history_banner<'a>(app: &'a ShellApp) -> Option<Element<'a, Messag
                 )
                 .padding([6, 11])
                 .style(|theme: &Theme, status| {
-                    let hovered = matches!(
-                        status,
-                        button::Status::Hovered | button::Status::Pressed
-                    );
+                    let hovered =
+                        matches!(status, button::Status::Hovered | button::Status::Pressed);
                     button::Style {
                         snap: false,
                         background: Some(iced::Background::Color(if hovered {

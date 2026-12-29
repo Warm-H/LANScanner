@@ -4,19 +4,6 @@ use ssh_core::credential::{self, store};
 use crate::message::Message;
 
 use super::super::ShellApp;
-use super::super::state::AppPage;
-
-pub(super) fn handle_open_cred_modal(app: &mut ShellApp) -> Task<Message> {
-    if app.is_verifying || app.is_connecting {
-        return Task::none();
-    }
-
-    app.close_overlays();
-    app.reset_credential_form();
-    app.active_modal = None;
-    app.active_page = AppPage::Credentials;
-    Task::none()
-}
 
 pub(super) fn handle_user_dropdown_opened(app: &mut ShellApp) -> Task<Message> {
     if app.user_dropdown_toggle_message().is_some() {
@@ -85,24 +72,11 @@ pub(super) fn handle_toggle_vnc(app: &mut ShellApp) -> Task<Message> {
     Task::none()
 }
 
-pub(super) fn handle_set_vnc_user(app: &mut ShellApp, value: String) -> Task<Message> {
-    if !app.is_verifying && !app.is_connecting {
-        app.vnc_user = value;
-    }
-
-    Task::none()
-}
-
 pub(super) fn handle_set_vnc_password(app: &mut ShellApp, value: String) -> Task<Message> {
     if !app.is_verifying && !app.is_connecting {
         app.vnc_password = value;
     }
 
-    Task::none()
-}
-
-pub(super) fn handle_close_cred_modal(app: &mut ShellApp) -> Task<Message> {
-    app.reset_credential_form();
     Task::none()
 }
 

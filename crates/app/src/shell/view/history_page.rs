@@ -18,8 +18,16 @@ pub(super) fn view(app: &ShellApp) -> Element<'_, Message> {
     let lang = app.app_language;
 
     let subtitle = match lang {
-        AppLanguage::Chinese => format!("共 {} 条记录 · 自动保留最近 {} 次扫描", app.history.len(), workspace_data::HISTORY_LIMIT),
-        AppLanguage::English => format!("{} records · keeps the latest {} scans", app.history.len(), workspace_data::HISTORY_LIMIT),
+        AppLanguage::Chinese => format!(
+            "共 {} 条记录 · 自动保留最近 {} 次扫描",
+            app.history.len(),
+            workspace_data::HISTORY_LIMIT
+        ),
+        AppLanguage::English => format!(
+            "{} records · keeps the latest {} scans",
+            app.history.len(),
+            workspace_data::HISTORY_LIMIT
+        ),
     };
 
     let mut title_row = row![
@@ -54,9 +62,7 @@ pub(super) fn view(app: &ShellApp) -> Element<'_, Message> {
         for (index, entry) in app.history.iter().enumerate() {
             if index > 0 {
                 rows = rows.push(container(Space::new().width(Fill).height(1.0)).style(
-                    move |theme: &Theme| {
-                        container::Style::default().background(hairline(theme))
-                    },
+                    move |theme: &Theme| container::Style::default().background(hairline(theme)),
                 ));
             }
             rows = rows.push(history_row(app, entry));
@@ -356,4 +362,3 @@ fn localized(lang: AppLanguage, chinese: &'static str, english: &'static str) ->
         AppLanguage::English => english,
     }
 }
-

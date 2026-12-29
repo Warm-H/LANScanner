@@ -159,13 +159,14 @@ fn device_row<'a, Message: 'a>(
     ]
     .spacing(6)
     .align_y(Alignment::Center);
-    if let Some((_, latency_ms)) = meta.probe.filter(|_| meta.ssh_port_status == SshPortProbeStatus::Open) {
+    if let Some((_, latency_ms)) = meta
+        .probe
+        .filter(|_| meta.ssh_port_status == SshPortProbeStatus::Open)
+    {
         detail_row = detail_row.push(latency_pill(latency_ms));
     }
 
-    let mut details = column![name_row, detail_row]
-        .spacing(5)
-        .width(Fill);
+    let mut details = column![name_row, detail_row].spacing(5).width(Fill);
 
     if let Some(note) = meta.note.filter(|note| !note.trim().is_empty()) {
         details = details.push(note_line(note, app_language));
@@ -204,7 +205,10 @@ fn note_line<'a, Message: 'a>(note: String, app_language: AppLanguage) -> Elemen
     .into()
 }
 
-fn diff_tag<'a, Message: 'a>(tag: DeviceDiffTag, app_language: AppLanguage) -> Element<'a, Message> {
+fn diff_tag<'a, Message: 'a>(
+    tag: DeviceDiffTag,
+    app_language: AppLanguage,
+) -> Element<'a, Message> {
     let (r, g, b) = match tag {
         DeviceDiffTag::New => (0x16u8, 0xA3u8, 0x4Au8),
         DeviceDiffTag::Changed => (0xD9u8, 0x77u8, 0x06u8),
@@ -270,9 +274,7 @@ fn ssh_port_pill<'a, Message: 'a>(
             },
             colors::rgb(0x8A, 0x93, 0xA1),
         ),
-        SshPortProbeStatus::Unchecked => {
-            (String::from("SSH ?"), colors::rgb(0x8A, 0x93, 0xA1))
-        }
+        SshPortProbeStatus::Unchecked => (String::from("SSH ?"), colors::rgb(0x8A, 0x93, 0xA1)),
     };
 
     container(
@@ -443,9 +445,9 @@ fn empty_state_panel<'a, Message: 'a>(
             localized_string(app_language, "结果列表等待回填", "Waiting For Results"),
             match progress {
                 Some((scanned, total)) if total > 0 => match app_language {
-                    AppLanguage::Chinese => format!(
-                        "当前扫描进度 {scanned}/{total}，发现的设备会在这里逐步回到列表。"
-                    ),
+                    AppLanguage::Chinese => {
+                        format!("当前扫描进度 {scanned}/{total}，发现的设备会在这里逐步回到列表。")
+                    }
                     AppLanguage::English => format!(
                         "Progress {scanned}/{total}. Newly discovered devices will appear here as the scan continues."
                     ),
@@ -491,7 +493,9 @@ fn empty_state_panel<'a, Message: 'a>(
         }
         PlaceholderState::NoSshDevices { online } => {
             let title = match app_language {
-                AppLanguage::Chinese => format!("已发现 {online} 台在线设备，但都没有开放 SSH 端口"),
+                AppLanguage::Chinese => {
+                    format!("已发现 {online} 台在线设备，但都没有开放 SSH 端口")
+                }
                 AppLanguage::English => {
                     format!("Found {online} online device(s), but none expose an SSH port")
                 }

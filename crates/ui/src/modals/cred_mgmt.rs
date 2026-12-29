@@ -245,7 +245,7 @@ where
                 localized(
                     language,
                     "RustDesk 密码（可选）",
-                    "RustDesk password (optional)"
+                    "RustDesk password (optional)",
                 ),
                 vnc_password,
             )

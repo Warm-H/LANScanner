@@ -16,6 +16,11 @@ All notable changes to this project will be documented in this file.
 - Results are shown as two-column host cards with status chips, latency, notes and quick actions; run logs appear as a light activity feed.
 - Scan history and credential management are pages now instead of modal dialogs.
 
+### Fixed
+
+- Restored the help guide entry: a help button is available again in the title bar next to the language and theme toggles.
+- Removed legacy dead code paths (unused message variants, duplicate handlers and helpers) and aligned the scan panel layout constants with the dropdown placement metrics.
+
 ## [0.4.0] - 2026-12-26
 
 ### Added

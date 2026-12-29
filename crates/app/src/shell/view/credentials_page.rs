@@ -59,7 +59,11 @@ pub(super) fn view(app: &ShellApp) -> Element<'_, Message> {
     .into()
 }
 
-fn saved_credentials_card<'a>(app: &'a ShellApp, lang: AppLanguage, busy: bool) -> Element<'a, Message> {
+fn saved_credentials_card<'a>(
+    app: &'a ShellApp,
+    lang: AppLanguage,
+    busy: bool,
+) -> Element<'a, Message> {
     let count_label = match lang {
         AppLanguage::Chinese => format!("{} 个", app.credentials.len()),
         AppLanguage::English => format!("{} saved", app.credentials.len()),
@@ -90,10 +94,14 @@ fn saved_credentials_card<'a>(app: &'a ShellApp, lang: AppLanguage, busy: bool) 
         container(
             column![
                 icons::centered(Glyph::KeyRound, 44.0, 20.0, muted_icon()),
-                text(localized(lang, "还没有保存任何凭据", "No credentials saved yet"))
-                    .size(12)
-                    .font(fonts::semibold())
-                    .style(move |theme: &Theme| theme::solid_text(text_strong(theme))),
+                text(localized(
+                    lang,
+                    "还没有保存任何凭据",
+                    "No credentials saved yet"
+                ))
+                .size(12)
+                .font(fonts::semibold())
+                .style(move |theme: &Theme| theme::solid_text(text_strong(theme))),
                 text(localized(
                     lang,
                     "在右侧填写用户名和密码即可添加。",
@@ -126,16 +134,12 @@ fn saved_credentials_card<'a>(app: &'a ShellApp, lang: AppLanguage, busy: bool) 
             .into()
     };
 
-    container(
-        column![header, divider(), body]
-            .width(Fill)
-            .height(Fill),
-    )
-    .width(Fill)
-    .height(Fill)
-    .style(card_style)
-    .clip(true)
-    .into()
+    container(column![header, divider(), body].width(Fill).height(Fill))
+        .width(Fill)
+        .height(Fill)
+        .style(card_style)
+        .clip(true)
+        .into()
 }
 
 fn credential_row<'a>(
@@ -144,13 +148,18 @@ fn credential_row<'a>(
     busy: bool,
     credential: &'a ssh_core::credential::Credential,
 ) -> Element<'a, Message> {
-    let is_editing = app.editing_credential_username.as_deref() == Some(credential.username.as_str());
+    let is_editing =
+        app.editing_credential_username.as_deref() == Some(credential.username.as_str());
 
     let avatar = container(icons::centered(
         Glyph::KeyRound,
         34.0,
         15.0,
-        if is_editing { ACCENT_DEEP } else { accent(&app.theme()) },
+        if is_editing {
+            ACCENT_DEEP
+        } else {
+            accent(&app.theme())
+        },
     ))
     .width(34.0)
     .height(34.0)
@@ -164,14 +173,20 @@ fn credential_row<'a>(
             })
     });
 
-    let password_text = match credential.password.as_deref().filter(|value| !value.trim().is_empty()) {
+    let password_text = match credential
+        .password
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+    {
         Some(_) => {
-            let masked = "•".repeat(credential.password.as_deref().map(|p| p.chars().count().min(12)).unwrap_or(0));
-            format!(
-                "{} {}",
-                localized(lang, "密码", "Password"),
-                masked
-            )
+            let masked = "•".repeat(
+                credential
+                    .password
+                    .as_deref()
+                    .map(|p| p.chars().count().min(12))
+                    .unwrap_or(0),
+            );
+            format!("{} {}", localized(lang, "密码", "Password"), masked)
         }
         None => localized(lang, "未保存密码", "No password saved").to_owned(),
     };
@@ -200,15 +215,13 @@ fn credential_row<'a>(
         Message::StartEditCredential(credential.username.clone())
     };
 
-    let mut actions = row![
-        small_button(
-            Glyph::Pencil,
-            edit_label,
-            edit_message,
-            busy,
-            ButtonTone::Neutral,
-        ),
-    ]
+    let mut actions = row![small_button(
+        Glyph::Pencil,
+        edit_label,
+        edit_message,
+        busy,
+        ButtonTone::Neutral,
+    ),]
     .spacing(4)
     .align_y(Alignment::Center);
 
@@ -234,14 +247,17 @@ fn credential_row<'a>(
     if is_editing {
         let save_message = app.save_credential_message();
         let input = container(
-            text_input(localized(lang, "输入新密码", "New password"), &app.new_credential_password)
-                .secure(true)
-                .on_input(Message::SetNewCredentialPassword)
-                .size(12)
-                .font(fonts::body())
-                .padding([9, 0])
-                .style(input_style)
-                .width(Fill),
+            text_input(
+                localized(lang, "输入新密码", "New password"),
+                &app.new_credential_password,
+            )
+            .secure(true)
+            .on_input(Message::SetNewCredentialPassword)
+            .size(12)
+            .font(fonts::body())
+            .padding([9, 0])
+            .style(input_style)
+            .width(Fill),
         )
         .width(Fill)
         .height(Length::Fixed(INPUT_HEIGHT))
@@ -268,7 +284,11 @@ fn credential_row<'a>(
         .into()
 }
 
-fn credential_form_card<'a>(app: &'a ShellApp, lang: AppLanguage, busy: bool) -> Element<'a, Message> {
+fn credential_form_card<'a>(
+    app: &'a ShellApp,
+    lang: AppLanguage,
+    busy: bool,
+) -> Element<'a, Message> {
     let editing = app.editing_credential_username.clone();
     let title: String = match (&editing, lang) {
         (Some(username), AppLanguage::Chinese) => format!("编辑凭据 · {username}"),
@@ -383,10 +403,14 @@ fn rustdesk_card<'a>(app: &'a ShellApp, lang: AppLanguage, busy: bool) -> Elemen
     let mut content = column![
         row![
             column![
-                text(localized(lang, "RustDesk 凭证（可选）", "RustDesk credential (optional)"))
-                    .size(13)
-                    .font(fonts::semibold())
-                    .style(move |theme: &Theme| theme::solid_text(text_strong(theme))),
+                text(localized(
+                    lang,
+                    "RustDesk 凭证（可选）",
+                    "RustDesk credential (optional)"
+                ))
+                .size(13)
+                .font(fonts::semibold())
+                .style(move |theme: &Theme| theme::solid_text(text_strong(theme))),
                 text(localized(
                     lang,
                     "通过 IP 直连时自动带上 RustDesk 密码。",
@@ -398,7 +422,10 @@ fn rustdesk_card<'a>(app: &'a ShellApp, lang: AppLanguage, busy: bool) -> Elemen
             ]
             .spacing(2)
             .width(Fill),
-            ui::widgets::toggle::view(app.vnc_enabled, toggle_enabled.then_some(Message::ToggleVnc)),
+            ui::widgets::toggle::view(
+                app.vnc_enabled,
+                toggle_enabled.then_some(Message::ToggleVnc)
+            ),
         ]
         .spacing(10)
         .align_y(Alignment::Center)
@@ -411,7 +438,11 @@ fn rustdesk_card<'a>(app: &'a ShellApp, lang: AppLanguage, busy: bool) -> Elemen
         content = content.push(field_box(
             Glyph::Lock,
             text_input(
-                localized(lang, "RustDesk 密码（可选）", "RustDesk password (optional)"),
+                localized(
+                    lang,
+                    "RustDesk 密码（可选）",
+                    "RustDesk password (optional)",
+                ),
                 &app.vnc_password,
             )
             .secure(true)
@@ -445,13 +476,10 @@ fn field_label<'a>(_lang: AppLanguage, label: &'a str) -> Element<'a, Message> {
 
 fn field_box<'a>(icon: Glyph, input: iced::widget::TextInput<'a, Message>) -> Element<'a, Message> {
     container(
-        row![
-            icons::centered(icon, 16.0, 12.0, muted_icon()),
-            input,
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center)
-        .width(Fill),
+        row![icons::centered(icon, 16.0, 12.0, muted_icon()), input,]
+            .spacing(6)
+            .align_y(Alignment::Center)
+            .width(Fill),
     )
     .width(Fill)
     .height(Length::Fixed(INPUT_HEIGHT))
@@ -493,29 +521,18 @@ fn primary_save_button<'a>(lang: AppLanguage, message: Option<Message>) -> Eleme
     .style(move |_theme: &Theme, status| {
         let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
         let (start, end) = if !enabled {
-            (
-                colors::rgb(0xC7, 0xC2, 0xE2),
-                colors::rgb(0xD3, 0xCE, 0xEA),
-            )
+            (colors::rgb(0xC7, 0xC2, 0xE2), colors::rgb(0xD3, 0xCE, 0xEA))
         } else if hovered {
-            (
-                colors::rgb(0x5A, 0x49, 0xD6),
-                colors::rgb(0x7C, 0x63, 0xEE),
-            )
+            (colors::rgb(0x5A, 0x49, 0xD6), colors::rgb(0x7C, 0x63, 0xEE))
         } else {
-            (
-                colors::rgb(0x6C, 0x5C, 0xE7),
-                colors::rgb(0x8B, 0x6F, 0xF0),
-            )
+            (colors::rgb(0x6C, 0x5C, 0xE7), colors::rgb(0x8B, 0x6F, 0xF0))
         };
         let gradient = iced::gradient::Linear::new(0.0_f32)
             .add_stop(0.0, start)
             .add_stop(1.0, end);
         button::Style {
             snap: false,
-            background: Some(iced::Background::Gradient(iced::Gradient::Linear(
-                gradient,
-            ))),
+            background: Some(iced::Background::Gradient(iced::Gradient::Linear(gradient))),
             text_color: iced::Color::WHITE,
             border: iced::Border {
                 color: iced::Color::TRANSPARENT,
@@ -551,7 +568,10 @@ fn small_button<'a>(
 ) -> Element<'a, Message> {
     let (fg, hover_bg) = match tone {
         ButtonTone::Neutral => (colors::rgb(0x5B, 0x58, 0x72), accent_soft_hover()),
-        ButtonTone::Danger => (colors::rgb(0xC0, 0x2D, 0x33), colors::rgba(0xE5, 0x48, 0x4D, 0.10)),
+        ButtonTone::Danger => (
+            colors::rgb(0xC0, 0x2D, 0x33),
+            colors::rgba(0xE5, 0x48, 0x4D, 0.10),
+        ),
     };
     button(
         row![
@@ -594,10 +614,9 @@ fn accent_soft_hover() -> iced::Color {
 }
 
 fn divider<'a>() -> Element<'a, Message> {
-    container(Space::new().width(Fill).height(1.0)).style(move |theme: &Theme| {
-        container::Style::default().background(hairline(theme))
-    })
-    .into()
+    container(Space::new().width(Fill).height(1.0))
+        .style(move |theme: &Theme| container::Style::default().background(hairline(theme)))
+        .into()
 }
 
 fn localized(lang: AppLanguage, chinese: &'static str, english: &'static str) -> &'static str {

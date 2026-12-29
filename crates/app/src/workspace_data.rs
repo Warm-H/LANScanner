@@ -77,10 +77,6 @@ impl ScanHistoryEntry {
             .filter(|device| device.verify_status == VERIFY_READY)
             .count()
     }
-
-    pub fn online_count(&self) -> usize {
-        self.devices.len()
-    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -96,9 +92,7 @@ pub struct ScanComparison {
 
 impl ScanComparison {
     pub fn has_differences(&self) -> bool {
-        !self.new_ips.is_empty()
-            || !self.gone_devices.is_empty()
-            || !self.changed_ips.is_empty()
+        !self.new_ips.is_empty() || !self.gone_devices.is_empty() || !self.changed_ips.is_empty()
     }
 }
 
@@ -276,7 +270,9 @@ pub fn compute_comparison(
 
     for old in &previous.devices {
         if !current_by_ip.contains_key(old.ip.as_str()) {
-            comparison.gone_devices.push((old.ip.clone(), old.name.clone()));
+            comparison
+                .gone_devices
+                .push((old.ip.clone(), old.name.clone()));
         }
     }
     comparison
@@ -306,7 +302,11 @@ pub fn now_unix_millis() -> i64 {
 
 pub fn make_history_id() -> String {
     let now = Local::now();
-    format!("{}-{}", now.timestamp_millis(), now.timestamp_subsec_nanos())
+    format!(
+        "{}-{}",
+        now.timestamp_millis(),
+        now.timestamp_subsec_nanos()
+    )
 }
 
 pub fn format_time_full(timestamp: i64) -> String {
@@ -314,14 +314,6 @@ pub fn format_time_full(timestamp: i64) -> String {
         .timestamp_opt(timestamp, 0)
         .single()
         .map(|time| time.format("%Y-%m-%d %H:%M").to_string())
-        .unwrap_or_else(|| String::from("--"))
-}
-
-pub fn format_time_short(timestamp: i64) -> String {
-    Local
-        .timestamp_opt(timestamp, 0)
-        .single()
-        .map(|time| time.format("%m-%d %H:%M").to_string())
         .unwrap_or_else(|| String::from("--"))
 }
 
@@ -587,7 +579,11 @@ mod tests {
             "a",
             vec![
                 device("192.168.1.2", SshPortProbeStatus::Open, DeviceStatus::Ready),
-                device("192.168.1.3", SshPortProbeStatus::Closed, DeviceStatus::Untested),
+                device(
+                    "192.168.1.3",
+                    SshPortProbeStatus::Closed,
+                    DeviceStatus::Untested,
+                ),
             ],
         )];
         let json = serde_json::to_string(&HistoryFile {
@@ -606,15 +602,31 @@ mod tests {
         let previous = entry(
             "old",
             vec![
-                device("192.168.1.2", SshPortProbeStatus::Closed, DeviceStatus::Untested),
-                device("192.168.1.3", SshPortProbeStatus::Open, DeviceStatus::Untested),
+                device(
+                    "192.168.1.2",
+                    SshPortProbeStatus::Closed,
+                    DeviceStatus::Untested,
+                ),
+                device(
+                    "192.168.1.3",
+                    SshPortProbeStatus::Open,
+                    DeviceStatus::Untested,
+                ),
                 device("192.168.1.9", SshPortProbeStatus::Open, DeviceStatus::Ready),
             ],
         );
         let current = vec![
             device("192.168.1.2", SshPortProbeStatus::Open, DeviceStatus::Ready),
-            device("192.168.1.3", SshPortProbeStatus::Closed, DeviceStatus::Untested),
-            device("192.168.1.5", SshPortProbeStatus::Open, DeviceStatus::Untested),
+            device(
+                "192.168.1.3",
+                SshPortProbeStatus::Closed,
+                DeviceStatus::Untested,
+            ),
+            device(
+                "192.168.1.5",
+                SshPortProbeStatus::Open,
+                DeviceStatus::Untested,
+            ),
         ];
         let current_history: Vec<_> = current
             .iter()
@@ -626,7 +638,10 @@ mod tests {
         assert!(!comparison.new_ips.contains("192.168.1.2"));
         assert_eq!(
             comparison.gone_devices,
-            vec![(String::from("192.168.1.9"), String::from("device-192.168.1.9"))]
+            vec![(
+                String::from("192.168.1.9"),
+                String::from("device-192.168.1.9")
+            )]
         );
         assert!(comparison.changed_ips.contains("192.168.1.2"));
         assert!(comparison.changed_ips.contains("192.168.1.3"));
@@ -644,10 +659,7 @@ mod tests {
             NeighborEvidence::new(Some(String::from("AA:BB:CC:DD:EE:FF")), None, None),
         );
         let mut notes = BTreeMap::new();
-        notes.insert(
-            String::from("192.168.1.2"),
-            String::from("desk, \"main\""),
-        );
+        notes.insert(String::from("192.168.1.2"), String::from("desk, \"main\""));
         let devices = vec![Device {
             id: String::from("192.168.1.2"),
             name: String::from("Board \"A\""),
@@ -656,10 +668,7 @@ mod tests {
             device_type: DeviceType::Server,
             status: DeviceStatus::Ready,
         }];
-        let ssh_by_ip = HashMap::from([(
-            String::from("192.168.1.2"),
-            SshPortProbeStatus::Open,
-        )]);
+        let ssh_by_ip = HashMap::from([(String::from("192.168.1.2"), SshPortProbeStatus::Open)]);
         let csv = build_csv(
             &devices,
             &ssh_by_ip,

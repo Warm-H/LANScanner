@@ -68,6 +68,7 @@ fn bar_colors(theme_mode: ThemeMode) -> BarColors {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn view<'a, Message>(
     theme_mode: ThemeMode,
     app_language: AppLanguage,
@@ -75,6 +76,7 @@ pub fn view<'a, Message>(
     active_tab: TitlebarTab,
     status_label: &'a str,
     status_busy: bool,
+    on_help: Message,
     on_tab_scan: Message,
     on_tab_history: Message,
     on_tab_credentials: Message,
@@ -97,6 +99,7 @@ where
 
     let right_controls = container(
         row![
+            icon_button(c.icon, c.icon_hover_bg, Glyph::Help, on_help,),
             icon_button(
                 c.icon,
                 c.icon_hover_bg,
@@ -109,9 +112,8 @@ where
                 theme_toggle_glyph(theme_mode),
                 on_toggle_theme,
             ),
-            container(Space::new().width(1.0).height(18.0)).style(move |_| {
-                container::Style::default().background(c.divider)
-            }),
+            container(Space::new().width(1.0).height(18.0))
+                .style(move |_| { container::Style::default().background(c.divider) }),
             control_button(
                 c.icon,
                 c.icon_hover_bg,
@@ -181,12 +183,14 @@ where
     bar_shell(content.into(), c.background, c.divider, radius, BAR_HEIGHT)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn macos_overlay_view<'a, Message>(
     theme_mode: ThemeMode,
     app_language: AppLanguage,
     active_tab: TitlebarTab,
     status_label: &'a str,
     status_busy: bool,
+    on_help: Message,
     on_tab_scan: Message,
     on_tab_history: Message,
     on_tab_credentials: Message,
@@ -208,6 +212,7 @@ where
 
     let right_tools = container(
         row![
+            icon_button(c.icon, c.icon_hover_bg, Glyph::Help, on_help,),
             icon_button(
                 c.icon,
                 c.icon_hover_bg,
@@ -297,35 +302,33 @@ fn logo<'a, Message: 'a>() -> Element<'a, Message> {
     let gradient = iced::gradient::Linear::new(0.9_f32)
         .add_stop(0.0, colors::rgb(0x6C, 0x5C, 0xE7))
         .add_stop(1.0, colors::rgb(0x9B, 0x6B, 0xF2));
-    container(icons::glyph(Glyph::ScanLine, LOGO_GLYPH, iced::Color::WHITE))
-        .width(LOGO_EDGE)
-        .height(LOGO_EDGE)
-        .center_x(Length::Fixed(LOGO_EDGE))
-        .center_y(Length::Fixed(LOGO_EDGE))
-        .style(move |_theme: &Theme| {
-            container::Style::default()
-                .background(iced::Background::Gradient(iced::Gradient::Linear(
-                    gradient,
-                )))
-                .border(iced::Border {
-                    color: iced::Color::TRANSPARENT,
-                    width: 0.0,
-                    radius: iced::border::radius(LOGO_RADIUS),
-                })
-                .shadow(iced::Shadow {
-                    color: colors::rgba(0x6C, 0x5C, 0xE7, 0.30),
-                    offset: iced::Vector::new(0.0, 2.0),
-                    blur_radius: 6.0,
-                })
-        })
-        .into()
+    container(icons::glyph(
+        Glyph::ScanLine,
+        LOGO_GLYPH,
+        iced::Color::WHITE,
+    ))
+    .width(LOGO_EDGE)
+    .height(LOGO_EDGE)
+    .center_x(Length::Fixed(LOGO_EDGE))
+    .center_y(Length::Fixed(LOGO_EDGE))
+    .style(move |_theme: &Theme| {
+        container::Style::default()
+            .background(iced::Background::Gradient(iced::Gradient::Linear(gradient)))
+            .border(iced::Border {
+                color: iced::Color::TRANSPARENT,
+                width: 0.0,
+                radius: iced::border::radius(LOGO_RADIUS),
+            })
+            .shadow(iced::Shadow {
+                color: colors::rgba(0x6C, 0x5C, 0xE7, 0.30),
+                offset: iced::Vector::new(0.0, 2.0),
+                blur_radius: 6.0,
+            })
+    })
+    .into()
 }
 
-fn status_pill<'a, Message: 'a>(
-    c: BarColors,
-    label: &'a str,
-    busy: bool,
-) -> Element<'a, Message> {
+fn status_pill<'a, Message: 'a>(c: BarColors, label: &'a str, busy: bool) -> Element<'a, Message> {
     let (dot_color, text_color, bg, border) = if busy {
         (
             colors::rgb(0xF5, 0x9E, 0x0B),
@@ -437,11 +440,7 @@ where
             })
             .size(12)
             .style(move |_| {
-                crate::theme::solid_text(if active {
-                    c.tab_active_text
-                } else {
-                    c.muted
-                })
+                crate::theme::solid_text(if active { c.tab_active_text } else { c.muted })
             }),
     )
     .padding([7, 14])
@@ -515,33 +514,38 @@ fn control_button<'a, Message>(
 where
     Message: Clone + 'a,
 {
-    button(icons::centered(glyph, CONTROL_BUTTON_H, CONTROL_GLYPH, tone))
-        .width(Length::Fixed(CONTROL_BUTTON_W))
-        .height(Length::Fixed(CONTROL_BUTTON_H))
-        .padding(0)
-        .style(move |_theme: &Theme, status| {
-            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            let (background, text_color) = if hovered && is_close {
-                (colors::rgb(0xE5, 0x48, 0x4D), iced::Color::WHITE)
-            } else if hovered {
-                (hover_bg, tone)
-            } else {
-                (iced::Color::TRANSPARENT, tone)
-            };
-            button::Style {
-                snap: false,
-                background: Some(iced::Background::Color(background)),
-                text_color,
-                border: iced::Border {
-                    color: iced::Color::TRANSPARENT,
-                    width: 0.0,
-                    radius: iced::border::radius(9),
-                },
-                shadow: iced::Shadow::default(),
-            }
-        })
-        .on_press(message)
-        .into()
+    button(icons::centered(
+        glyph,
+        CONTROL_BUTTON_H,
+        CONTROL_GLYPH,
+        tone,
+    ))
+    .width(Length::Fixed(CONTROL_BUTTON_W))
+    .height(Length::Fixed(CONTROL_BUTTON_H))
+    .padding(0)
+    .style(move |_theme: &Theme, status| {
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let (background, text_color) = if hovered && is_close {
+            (colors::rgb(0xE5, 0x48, 0x4D), iced::Color::WHITE)
+        } else if hovered {
+            (hover_bg, tone)
+        } else {
+            (iced::Color::TRANSPARENT, tone)
+        };
+        button::Style {
+            snap: false,
+            background: Some(iced::Background::Color(background)),
+            text_color,
+            border: iced::Border {
+                color: iced::Color::TRANSPARENT,
+                width: 0.0,
+                radius: iced::border::radius(9),
+            },
+            shadow: iced::Shadow::default(),
+        }
+    })
+    .on_press(message)
+    .into()
 }
 
 fn bar_shell<'a, Message>(

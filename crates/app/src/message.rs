@@ -5,7 +5,7 @@ use platform::window::{LinuxWindowRuntime, WindowAction};
 use ssh_core::credential::store::ToolKind;
 use ssh_core::docker::Container;
 use ssh_core::network::NetworkInterface;
-use ssh_core::scanner::{DeviceStatus, LayeredScanDevice, NeighborEvidence, TcpProbeReport};
+use ssh_core::scanner::{DeviceStatus, NeighborEvidence, TcpProbeReport};
 use ssh_core::ssh::auth::VerifyCredentialPair;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,8 +29,11 @@ pub enum Message {
     ShowHelpGuideBasic,
     ShowHelpGuideRustDesk,
     WindowReady(iced::window::Id),
+    #[allow(dead_code)]
     LinuxWindowRuntimeResolved(LinuxWindowRuntime),
+    #[allow(dead_code)]
     LinuxWindowSyncRetry(u8),
+    #[allow(dead_code)]
     MacosTrafficLightsSyncRetry(u8),
     WindowResized(iced::window::Id),
     WindowMaximizedChanged(bool),
@@ -47,10 +50,6 @@ pub enum Message {
         session_id: u64,
         scanned: usize,
         total: usize,
-    },
-    ScanDeviceDiscovered {
-        session_id: u64,
-        device: LayeredScanDevice,
     },
     ScanOnlineDatasetReady {
         session_id: u64,
@@ -79,12 +78,8 @@ pub enum Message {
     ShowVerifiedResults,
     ShowFailedResults,
     ToggleVnc,
-    SetVncUser(String),
     SetVncPassword(String),
     OpenCredModal,
-    CloseCredModal,
-    OpenHistoryModal,
-    CloseHistoryModal,
     ShowScanPage,
     ShowHistoryPage,
     ShowCredentialsPage,

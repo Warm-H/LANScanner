@@ -92,7 +92,6 @@ impl ShellApp {
             scan_progress: None,
             verify_progress: None,
             scan_session_id: 0,
-            scan_phase: None,
             scan_auto_verify_enabled: false,
             scan_cancel_token: None,
             scan_task_handle: None,

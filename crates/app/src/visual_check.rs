@@ -46,7 +46,7 @@ impl VisualScene {
         Self::HistoryModal,
     ];
 
-    pub fn is_help(self: &Self) -> bool {
+    pub fn is_help(&self) -> bool {
         matches!(self, Self::HelpModal | Self::HelpModalDark)
     }
 

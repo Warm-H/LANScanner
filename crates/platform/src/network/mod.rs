@@ -273,7 +273,7 @@ async fn collect_windows_neighbor_rows() -> Vec<NeighborEvidenceRow> {
     neighbor_rows::collect_windows_neighbor_rows().await
 }
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(test)]
 fn parse_windows_neighbor_row(line: &str) -> Option<NeighborEvidenceRow> {
     neighbor_rows::parse_windows_neighbor_row(line)
 }
@@ -596,7 +596,9 @@ fn decode_powershell_output(stdout: &[u8]) -> Option<String> {
     if looks_like_utf16le(bytes) {
         let utf16_bytes = bytes.strip_prefix(&[0xFF, 0xFE]).unwrap_or(bytes);
         let utf16 = utf16_bytes
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
             .collect::<Vec<_>>();
         return String::from_utf16(&utf16).ok();

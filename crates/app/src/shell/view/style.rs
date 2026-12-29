@@ -114,4 +114,3 @@ pub(super) fn field_box_style(theme: &Theme) -> container::Style {
 pub(super) fn muted_icon() -> iced::Color {
     colors::rgb(0x8E, 0x89, 0xAA)
 }
-

@@ -235,7 +235,6 @@ fn apply_visual_scene_preset(app: &mut ShellApp, preset: VisualScenePreset) {
     app.scan_progress = preset.scan_progress;
     app.verify_progress = preset.verify_progress;
     app.scan_session_id = app.scan_session_id.wrapping_add(1);
-    app.scan_phase = None;
     app.scan_auto_verify_enabled = false;
     app.scan_cancel_token = None;
     app.scan_task_handle = None;
@@ -488,7 +487,9 @@ fn seed_visual_check_context(app: &mut ShellApp) {
             HostProbeInfo {
                 port: 22,
                 latency_ms: 10 + (index as u32) * 7,
-                banner: banners.get(index % banners.len()).map(|text| (*text).to_string()),
+                banner: banners
+                    .get(index % banners.len())
+                    .map(|text| (*text).to_string()),
             },
         );
     }
@@ -496,16 +497,40 @@ fn seed_visual_check_context(app: &mut ShellApp) {
     let now_ms = workspace_data::now_unix_millis();
     let log_texts = match app.app_language {
         ui::theme::AppLanguage::Chinese => vec![
-            (RunLogTone::Info, format!("开始扫描 {subnet} · 端口 22 · 并发 256")),
-            (RunLogTone::Info, String::from("网络发现与端口探测并行进行中")),
-            (RunLogTone::Success, format!("发现 {} 台在线设备", app.online_devices.len())),
-            (RunLogTone::Success, String::from("扫描完成：SSH 端口 22 可达")),
+            (
+                RunLogTone::Info,
+                format!("开始扫描 {subnet} · 端口 22 · 并发 256"),
+            ),
+            (
+                RunLogTone::Info,
+                String::from("网络发现与端口探测并行进行中"),
+            ),
+            (
+                RunLogTone::Success,
+                format!("发现 {} 台在线设备", app.online_devices.len()),
+            ),
+            (
+                RunLogTone::Success,
+                String::from("扫描完成：SSH 端口 22 可达"),
+            ),
         ],
         ui::theme::AppLanguage::English => vec![
-            (RunLogTone::Info, format!("Scan started {subnet} · ports 22 · concurrency 256")),
-            (RunLogTone::Info, String::from("Neighbor discovery and port probe running in parallel")),
-            (RunLogTone::Success, format!("{} online devices found", app.online_devices.len())),
-            (RunLogTone::Success, String::from("Scan finished: SSH port 22 reachable")),
+            (
+                RunLogTone::Info,
+                format!("Scan started {subnet} · ports 22 · concurrency 256"),
+            ),
+            (
+                RunLogTone::Info,
+                String::from("Neighbor discovery and port probe running in parallel"),
+            ),
+            (
+                RunLogTone::Success,
+                format!("{} online devices found", app.online_devices.len()),
+            ),
+            (
+                RunLogTone::Success,
+                String::from("Scan finished: SSH port 22 reachable"),
+            ),
         ],
     };
     let log_count = log_texts.len();
@@ -544,7 +569,9 @@ fn seed_visual_check_context(app: &mut ShellApp) {
             first.device.ip.clone(),
             match app.app_language {
                 ui::theme::AppLanguage::Chinese => String::from("客厅树莓派（示例备注）"),
-                ui::theme::AppLanguage::English => String::from("Living-room Raspberry Pi (demo note)"),
+                ui::theme::AppLanguage::English => {
+                    String::from("Living-room Raspberry Pi (demo note)")
+                }
             },
         );
     }

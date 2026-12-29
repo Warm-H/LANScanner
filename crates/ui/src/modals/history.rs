@@ -45,12 +45,7 @@ where
     let header = container(
         row![
             row![
-                icons::centered(
-                    Glyph::History,
-                    18.0,
-                    15.0,
-                    colors::rgb(0x4B, 0x55, 0x63)
-                ),
+                icons::centered(Glyph::History, 18.0, 15.0, colors::rgb(0x4B, 0x55, 0x63)),
                 text(localized(language, "扫描历史", "Scan History"))
                     .font(fonts::semibold())
                     .size(15)
@@ -256,7 +251,10 @@ where
         let is_viewing = entry_is_viewing;
         let is_dark = colors::palette(theme).card == colors::DARK.card;
         let (background, border_color) = if is_viewing {
-            (colors::rgba(0x9C, 0xA3, 0xAF, 0.10), colors::rgba(0x9C, 0xA3, 0xAF, 0.24))
+            (
+                colors::rgba(0x9C, 0xA3, 0xAF, 0.10),
+                colors::rgba(0x9C, 0xA3, 0xAF, 0.24),
+            )
         } else {
             match status {
                 button::Status::Hovered | button::Status::Pressed => (
@@ -351,7 +349,10 @@ where
     .into()
 }
 
-fn small_badge<'a, Message: 'a>(label: &'static str, (r, g, b): (u8, u8, u8)) -> Element<'a, Message> {
+fn small_badge<'a, Message: 'a>(
+    label: &'static str,
+    (r, g, b): (u8, u8, u8),
+) -> Element<'a, Message> {
     let tone = colors::rgb(r, g, b);
     container(
         text(label)
@@ -447,12 +448,7 @@ where
 {
     button(
         row![
-            icons::centered(
-                Glyph::ArrowLeft,
-                14.0,
-                12.0,
-                colors::rgb(0x4B, 0x55, 0x63)
-            ),
+            icons::centered(Glyph::ArrowLeft, 14.0, 12.0, colors::rgb(0x4B, 0x55, 0x63)),
             text(localized(language, "返回实时结果", "Back To Live Results"))
                 .font(fonts::semibold())
                 .size(12)

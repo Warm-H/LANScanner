@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use iced::Task;
-use ssh_core::scanner::{compare_devices_by_ip, SshPortProbeStatus};
+use ssh_core::scanner::{SshPortProbeStatus, compare_devices_by_ip};
 use ui::theme::AppLanguage;
 
 use crate::message::Message;
@@ -10,21 +10,6 @@ use crate::workspace_data;
 use super::super::ShellApp;
 use super::super::state::{AppPage, Notice, NoticeTone};
 use super::scan as scan_update;
-
-pub(super) fn handle_open_history_modal(app: &mut ShellApp) -> Task<Message> {
-    if app.is_scanning || app.is_verifying || app.is_connecting {
-        return Task::none();
-    }
-    app.close_overlays();
-    app.active_modal = None;
-    app.reset_credential_form();
-    app.active_page = AppPage::History;
-    Task::none()
-}
-
-pub(super) fn handle_close_history_modal(_app: &mut ShellApp) -> Task<Message> {
-    Task::none()
-}
 
 pub(super) fn handle_view_history_entry(app: &mut ShellApp, entry_id: String) -> Task<Message> {
     let Some(index) = app.history.iter().position(|entry| entry.id == entry_id) else {
@@ -181,7 +166,11 @@ pub(super) fn handle_clear_search(app: &mut ShellApp) -> Task<Message> {
     Task::none()
 }
 
-pub(super) fn handle_set_device_note(app: &mut ShellApp, ip: String, note: String) -> Task<Message> {
+pub(super) fn handle_set_device_note(
+    app: &mut ShellApp,
+    ip: String,
+    note: String,
+) -> Task<Message> {
     let trimmed = note.trim();
     if trimmed.is_empty() {
         if app.device_notes.remove(&ip).is_none() {

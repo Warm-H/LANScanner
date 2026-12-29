@@ -60,7 +60,11 @@ pub(super) fn scan_result_filter_controls(app: &ShellApp) -> Element<'_, Message
     .into()
 }
 
-fn filter_button<'a>(label: &'static str, is_active: bool, message: Message) -> Element<'a, Message> {
+fn filter_button<'a>(
+    label: &'static str,
+    is_active: bool,
+    message: Message,
+) -> Element<'a, Message> {
     button(
         text(label)
             .size(11)

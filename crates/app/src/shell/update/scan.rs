@@ -124,7 +124,6 @@ pub(super) fn handle_start_scan(app: &mut ShellApp) -> Task<Message> {
     app.is_scanning = true;
     app.has_scanned = false;
     app.scan_progress = Some((0, 0));
-    app.scan_phase = None;
     app.scan_auto_verify_enabled = matches!(
         app.verify_credential_input(),
         VerifyCredentialInput::UsernameOnly { .. } | VerifyCredentialInput::UsernamePassword { .. }
@@ -249,12 +248,10 @@ fn parse_scan_concurrency(language: AppLanguage, text: &str) -> Result<usize, St
     }
     let Ok(value) = trimmed.parse::<usize>() else {
         return Err(match language {
-            AppLanguage::Chinese => {
-                String::from("并发数必须是 1-1024 之间的整数，推荐 256。")
-            }
-            AppLanguage::English => {
-                String::from("Concurrency must be an integer between 1 and 1024; 256 is recommended.")
-            }
+            AppLanguage::Chinese => String::from("并发数必须是 1-1024 之间的整数，推荐 256。"),
+            AppLanguage::English => String::from(
+                "Concurrency must be an integer between 1 and 1024; 256 is recommended.",
+            ),
         });
     };
     if !(1..=1024).contains(&value) {
@@ -295,30 +292,6 @@ pub(super) fn handle_scan_online_dataset_ready(
     Task::none()
 }
 
-pub(super) fn handle_scan_device_discovered(
-    app: &mut ShellApp,
-    session_id: u64,
-    device: LayeredScanDevice,
-) -> Task<Message> {
-    if !is_current_scan_session(app, session_id) {
-        return Task::none();
-    }
-
-    let verify_candidate = device.device.clone();
-    let is_ssh_ready = device.ssh_port_status == SshPortProbeStatus::Open;
-    let inserted = upsert_layered_scan_device(app, device);
-    if inserted {
-        app.has_scanned = true;
-    }
-
-    if should_auto_verify_while_scanning(app) && is_ssh_ready {
-        return enqueue_verify_devices(app, vec![verify_candidate], false)
-            .unwrap_or_else(Task::none);
-    }
-
-    Task::none()
-}
-
 pub(super) fn handle_scan_finished(app: &mut ShellApp, session_id: u64) -> Task<Message> {
     if !is_current_scan_session(app, session_id) {
         return Task::none();
@@ -327,7 +300,6 @@ pub(super) fn handle_scan_finished(app: &mut ShellApp, session_id: u64) -> Task<
     app.scan_progress = None;
     app.scan_cancel_token = None;
     app.scan_task_handle = None;
-    app.scan_phase = None;
     app.is_scanning = false;
     app.scan_auto_verify_enabled = false;
     app.has_scanned = true;
@@ -389,12 +361,12 @@ pub(super) fn handle_scan_ssh_probe_finished(
     let ssh_ready = ssh_ready_devices(app).len();
     let elapsed_text = workspace_data::format_duration(elapsed_ms);
     let summary = match app.app_language {
-        AppLanguage::Chinese => format!(
-            "扫描完成：{online} 台在线，{ssh_ready} 台 SSH 可达（用时 {elapsed_text}）"
-        ),
-        AppLanguage::English => format!(
-            "Scan complete: {online} online, {ssh_ready} SSH-reachable ({elapsed_text})"
-        ),
+        AppLanguage::Chinese => {
+            format!("扫描完成：{online} 台在线，{ssh_ready} 台 SSH 可达（用时 {elapsed_text}）")
+        }
+        AppLanguage::English => {
+            format!("Scan complete: {online} online, {ssh_ready} SSH-reachable ({elapsed_text})")
+        }
     };
     app.push_run_log(RunLogTone::Success, summary);
 
@@ -406,10 +378,7 @@ pub(super) fn handle_scan_ssh_probe_finished(
     Task::none()
 }
 
-fn merge_probe_finding(
-    map: &mut HashMap<String, HostProbeInfo>,
-    finding: &HostProbeFinding,
-) {
+fn merge_probe_finding(map: &mut HashMap<String, HostProbeInfo>, finding: &HostProbeFinding) {
     let candidate = HostProbeInfo {
         port: finding.port,
         latency_ms: finding.latency_ms,
@@ -440,7 +409,6 @@ pub(super) fn handle_cancel_scan(app: &mut ShellApp) -> Task<Message> {
     reset_verify_runtime(app);
     app.is_scanning = false;
     app.scan_progress = None;
-    app.scan_phase = None;
     app.scan_auto_verify_enabled = false;
     app.pending_history_finalize = false;
     app.has_scanned = !app.online_devices.is_empty();
@@ -493,13 +461,16 @@ pub(super) fn handle_verify_result(
     match status {
         DeviceStatus::Ready => {
             if let Some(credential) = credential {
-                app.verified_credentials_by_ip.insert(ip.clone(), credential);
+                app.verified_credentials_by_ip
+                    .insert(ip.clone(), credential);
             }
             let matched = app.verified_credentials_by_ip.get(&ip);
             let username = matched
                 .map(|credential| credential.username.clone())
                 .unwrap_or_else(|| String::from("--"));
-            let password_mark = if matched.and_then(|credential| credential.password.as_ref()).is_some()
+            let password_mark = if matched
+                .and_then(|credential| credential.password.as_ref())
+                .is_some()
             {
                 " / ••••"
             } else {
@@ -755,32 +726,11 @@ pub(super) fn enqueue_verify_devices(
     let session_id = app.scan_session_id;
     let ports = verify_ports_map(app, &queued);
     Some(verify_tasks::spawn_verify_task(
-        queued, credentials, ports, session_id,
+        queued,
+        credentials,
+        ports,
+        session_id,
     ))
-}
-
-pub(super) fn upsert_layered_scan_device(app: &mut ShellApp, device: LayeredScanDevice) -> bool {
-    if let Some(existing) = app
-        .online_devices
-        .iter_mut()
-        .find(|existing| existing.device.ip == device.device.ip)
-    {
-        let preserved_status = existing.device.status;
-        *existing = device;
-        if existing.device.status == DeviceStatus::Untested
-            && preserved_status != DeviceStatus::Untested
-        {
-            existing.device.status = preserved_status;
-        }
-        rebuild_visible_devices_from_online(app);
-        return false;
-    }
-
-    app.online_devices.push(device);
-    app.online_devices
-        .sort_by(|left, right| compare_devices_by_ip(&left.device, &right.device));
-    rebuild_visible_devices_from_online(app);
-    true
 }
 
 pub(super) fn replace_online_devices(app: &mut ShellApp, mut devices: Vec<LayeredScanDevice>) {
@@ -865,8 +815,7 @@ pub(super) fn device_matches_search(
 }
 
 fn workspace_data_identity_label(device: &Device) -> String {
-    workspace_data::identity_kind_key(device.identity_kind)
-        .replace('_', " ")
+    workspace_data::identity_kind_key(device.identity_kind).replace('_', " ")
 }
 
 pub(super) fn preferred_scan_result_filter(_app: &ShellApp) -> ScanResultFilter {
@@ -1081,7 +1030,6 @@ pub(super) fn clear_scan_results(app: &mut ShellApp) {
     app.scan_progress = None;
     app.scan_total_targets = None;
     app.scan_probe_elapsed_ms = None;
-    app.scan_phase = None;
     app.scan_auto_verify_enabled = false;
     app.online_devices.clear();
     app.online_evidence_by_ip.clear();
@@ -1110,5 +1058,55 @@ pub(super) fn localized(
     match language {
         AppLanguage::Chinese => chinese,
         AppLanguage::English => english,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_multiple_ports_with_mixed_separators_and_dedupes() {
+        let ports = parse_scan_ports(AppLanguage::Chinese, "22, 2222，22; 8022").unwrap();
+        assert_eq!(ports, vec![22, 2222, 8022]);
+    }
+
+    #[test]
+    fn rejects_invalid_or_empty_port_lists() {
+        assert!(parse_scan_ports(AppLanguage::Chinese, "abc").is_err());
+        assert!(parse_scan_ports(AppLanguage::English, "0").is_err());
+        assert!(parse_scan_ports(AppLanguage::Chinese, "  , ; ").is_err());
+        assert!(parse_scan_ports(AppLanguage::English, "1,2,3,4,5,6,7,8,9").is_err());
+    }
+
+    #[test]
+    fn parses_concurrency_with_default_and_bounds() {
+        assert_eq!(
+            parse_scan_concurrency(AppLanguage::Chinese, "").unwrap(),
+            256
+        );
+        assert_eq!(
+            parse_scan_concurrency(AppLanguage::English, " 128 ").unwrap(),
+            128
+        );
+        assert_eq!(
+            parse_scan_concurrency(AppLanguage::Chinese, "1024").unwrap(),
+            1024
+        );
+        assert!(parse_scan_concurrency(AppLanguage::Chinese, "0").is_err());
+        assert!(parse_scan_concurrency(AppLanguage::English, "1025").is_err());
+        assert!(parse_scan_concurrency(AppLanguage::Chinese, "many").is_err());
+    }
+
+    #[test]
+    fn subnet_host_count_excludes_network_and_broadcast() {
+        assert_eq!(subnet_host_count("192.168.1.0/24".parse().unwrap()), 254);
+        assert_eq!(subnet_host_count("192.168.1.0/30".parse().unwrap()), 2);
+        assert_eq!(subnet_host_count("192.168.1.1/32".parse().unwrap()), 1);
+    }
+
+    #[test]
+    fn formats_ports_for_status_text() {
+        assert_eq!(format_ports(&[22, 2222]), "22, 2222");
     }
 }

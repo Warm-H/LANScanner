@@ -1,5 +1,4 @@
 use ssh_core::network::{InterfaceType, NetworkInterface};
-use ui::theme::AppLanguage;
 
 /// Keywords that identify virtual adapters or tunnel/VPN interfaces which
 /// usually do not contain regular LAN hosts.
@@ -40,7 +39,9 @@ fn prefix_len(network: &NetworkInterface) -> Option<u8> {
 }
 
 fn is_benchmark_range(local_ip: &str) -> bool {
-    let mut octets = local_ip.split('.').filter_map(|part| part.parse::<u8>().ok());
+    let mut octets = local_ip
+        .split('.')
+        .filter_map(|part| part.parse::<u8>().ok());
     matches!((octets.next(), octets.next()), (Some(198), Some(18 | 19)))
 }
 
@@ -121,28 +122,6 @@ pub(crate) fn preferred_network_id(networks: &[NetworkInterface]) -> Option<Stri
         .map(|network| network.id.clone())
 }
 
-/// A short one-line hint shown below the scan button in the scan card.
-pub(crate) fn network_footer_text(
-    network: &NetworkInterface,
-    language: AppLanguage,
-) -> (String, bool) {
-    if network_is_tunnel_like(network) {
-        let text = match language {
-            AppLanguage::Chinese => String::from("虚拟/隧道网卡可能不包含局域网设备，建议切换到 Wi-Fi 或以太网"),
-            AppLanguage::English => String::from(
-                "Virtual/Tunnel adapter may not reach LAN devices. Prefer Wi-Fi or Ethernet.",
-            ),
-        };
-        return (text, true);
-    }
-
-    let text = match language {
-        AppLanguage::Chinese => format!("本机 {} · 网段 {}", network.local_ip, network.ip_range),
-        AppLanguage::English => format!("Local {} · Subnet {}", network.local_ip, network.ip_range),
-    };
-    (text, false)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -160,15 +139,30 @@ mod tests {
     #[test]
     fn physical_lan_adapter_is_preferred_over_tunnel_and_virtual_adapters() {
         let networks = vec![
-            iface("GoingMerry", InterfaceType::Other, "198.18.0.1", "198.18.0.0/30"),
+            iface(
+                "GoingMerry",
+                InterfaceType::Other,
+                "198.18.0.1",
+                "198.18.0.0/30",
+            ),
             iface(
                 "VMware Network Adapter VMnet1",
                 InterfaceType::Other,
                 "192.168.133.1",
                 "192.168.133.0/24",
             ),
-            iface("WLAN", InterfaceType::Wifi, "192.168.12.47", "192.168.12.0/24"),
-            iface("以太网", InterfaceType::Ethernet, "192.168.2.44", "192.168.2.0/24"),
+            iface(
+                "WLAN",
+                InterfaceType::Wifi,
+                "192.168.12.47",
+                "192.168.12.0/24",
+            ),
+            iface(
+                "以太网",
+                InterfaceType::Ethernet,
+                "192.168.2.44",
+                "192.168.2.0/24",
+            ),
         ];
         let sorted = sort_networks_for_display(networks);
         assert_eq!(sorted[0].id, "WLAN");
@@ -188,18 +182,5 @@ mod tests {
         assert!(network_is_tunnel_like(&tiny));
         let lan = iface("eth0", InterfaceType::Ethernet, "10.0.0.5", "10.0.0.0/24");
         assert!(!network_is_tunnel_like(&lan));
-    }
-
-    #[test]
-    fn footer_marks_warning_for_tunnel_and_subnet_info_for_lan() {
-        let tunnel = iface("GoingMerry", InterfaceType::Other, "198.18.0.1", "198.18.0.0/30");
-        let (_, warning) = network_footer_text(&tunnel, AppLanguage::Chinese);
-        assert!(warning);
-
-        let lan = iface("WLAN", InterfaceType::Wifi, "192.168.12.47", "192.168.12.0/24");
-        let (text, warning) = network_footer_text(&lan, AppLanguage::Chinese);
-        assert!(!warning);
-        assert!(text.contains("192.168.12.47"));
-        assert!(text.contains("192.168.12.0/24"));
     }
 }

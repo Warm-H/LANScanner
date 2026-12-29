@@ -18,30 +18,11 @@ pub(crate) mod tasks {
         pub(in super::super) const RUSTDESK_DIRECT_IP_PORT: u16 =
             super::connect_impl::RUSTDESK_DIRECT_IP_PORT;
 
-        pub(in super::super) async fn probe_rustdesk_direct_ip_port(
-            device_ip: &str,
-        ) -> Result<(), String> {
-            super::connect_impl::probe_rustdesk_direct_ip_port(device_ip).await
-        }
-
-        pub(in super::super) async fn execute_launch_action(
-            action: super::super::PendingToolAction,
-            tool_path: std::path::PathBuf,
-        ) -> Result<crate::message::ConnectNotice, String> {
-            super::connect_impl::execute_launch_action(action, tool_path).await
-        }
-
         pub(in super::super) async fn prepare_ssh_launch_auth(
             context: &super::super::LaunchContext,
             consumer: ssh_core::ssh::auth::LaunchAuthConsumer,
         ) -> Result<ssh_core::ssh::auth::LaunchAuthPreparation, String> {
             super::connect_impl::prepare_ssh_launch_auth(context, consumer).await
-        }
-
-        pub(in super::super) fn shell_connect_notice(
-            preparation: &ssh_core::ssh::auth::LaunchAuthPreparation,
-        ) -> crate::message::ConnectNotice {
-            super::connect_impl::shell_connect_notice(preparation)
         }
     }
 
@@ -239,13 +220,6 @@ pub(crate) mod update {
             super::credential_impl::handle_toggle_vnc(app)
         }
 
-        pub(in super::super) fn handle_set_vnc_user(
-            app: &mut super::super::ShellApp,
-            value: String,
-        ) -> iced::Task<crate::message::Message> {
-            super::credential_impl::handle_set_vnc_user(app, value)
-        }
-
         pub(in super::super) fn handle_set_vnc_password(
             app: &mut super::super::ShellApp,
             value: String,
@@ -333,12 +307,6 @@ pub(crate) mod update {
             app: &mut super::super::ShellApp,
         ) -> iced::Task<crate::message::Message> {
             super::modal_impl::handle_open_cred_modal(app)
-        }
-
-        pub(in super::super) fn handle_close_cred_modal(
-            app: &mut super::super::ShellApp,
-        ) -> iced::Task<crate::message::Message> {
-            super::modal_impl::handle_close_cred_modal(app)
         }
 
         pub(in super::super) fn handle_show_scan_page(
@@ -465,14 +433,6 @@ pub(crate) mod update {
             super::scan_impl::handle_scan_online_dataset_ready(app, session_id, evidence_by_ip)
         }
 
-        pub(in super::super) fn handle_scan_device_discovered(
-            app: &mut super::super::ShellApp,
-            session_id: u64,
-            device: ssh_core::scanner::LayeredScanDevice,
-        ) -> iced::Task<crate::message::Message> {
-            super::scan_impl::handle_scan_device_discovered(app, session_id, device)
-        }
-
         pub(in super::super) fn handle_scan_finished(
             app: &mut super::super::ShellApp,
             session_id: u64,
@@ -542,10 +502,6 @@ pub(crate) mod update {
             super::scan_impl::cancel_scan_runtime(app);
         }
 
-        pub(in super::super) fn clear_scan_results(app: &mut super::super::ShellApp) {
-            super::scan_impl::clear_scan_results(app);
-        }
-
         pub(in super::super) fn capture_live_snapshot(
             app: &super::super::ShellApp,
         ) -> super::super::state::LiveSnapshot {
@@ -558,17 +514,6 @@ pub(crate) mod update {
     }
 
     pub(crate) mod library {
-        pub(in super::super) fn handle_open_history_modal(
-            app: &mut super::super::ShellApp,
-        ) -> iced::Task<crate::message::Message> {
-            super::library_impl::handle_open_history_modal(app)
-        }
-
-        pub(in super::super) fn handle_close_history_modal(
-            app: &mut super::super::ShellApp,
-        ) -> iced::Task<crate::message::Message> {
-            super::library_impl::handle_close_history_modal(app)
-        }
 
         pub(in super::super) fn handle_view_history_entry(
             app: &mut super::super::ShellApp,
@@ -797,8 +742,6 @@ impl ShellApp {
                 Task::none()
             }
             Message::OpenCredModal => update::modal::handle_open_cred_modal(self),
-            Message::OpenHistoryModal => update::library::handle_open_history_modal(self),
-            Message::CloseHistoryModal => update::library::handle_close_history_modal(self),
             Message::ShowScanPage => update::modal::handle_show_scan_page(self),
             Message::ShowHistoryPage => update::modal::handle_show_history_page(self),
             Message::ShowCredentialsPage => update::modal::handle_show_credentials_page(self),
@@ -859,9 +802,6 @@ impl ShellApp {
                 session_id,
                 evidence_by_ip,
             } => update::scan::handle_scan_online_dataset_ready(self, session_id, evidence_by_ip),
-            Message::ScanDeviceDiscovered { session_id, device } => {
-                update::scan::handle_scan_device_discovered(self, session_id, device)
-            }
             Message::ScanFinished { session_id } => {
                 update::scan::handle_scan_finished(self, session_id)
             }
@@ -913,11 +853,9 @@ impl ShellApp {
                 Task::none()
             }
             Message::ToggleVnc => update::credential::handle_toggle_vnc(self),
-            Message::SetVncUser(value) => update::credential::handle_set_vnc_user(self, value),
             Message::SetVncPassword(value) => {
                 update::credential::handle_set_vnc_password(self, value)
             }
-            Message::CloseCredModal => update::modal::handle_close_cred_modal(self),
             Message::SetNewCredentialUsername(value) => {
                 update::credential::handle_set_new_credential_username(self, value)
             }

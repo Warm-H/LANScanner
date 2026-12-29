@@ -36,11 +36,6 @@ pub(super) fn handle_open_cred_modal(app: &mut ShellApp) -> Task<Message> {
     handle_show_credentials_page(app)
 }
 
-pub(super) fn handle_close_cred_modal(app: &mut ShellApp) -> Task<Message> {
-    app.reset_credential_form();
-    Task::none()
-}
-
 pub(super) fn handle_show_scan_page(app: &mut ShellApp) -> Task<Message> {
     app.close_overlays();
     app.active_modal = None;

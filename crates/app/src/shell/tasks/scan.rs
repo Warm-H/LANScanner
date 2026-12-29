@@ -95,19 +95,13 @@ pub(super) fn spawn_scan_task(
             return;
         }
 
-        let (report, elapsed_ms): (TcpProbeReport, u64) = match probe_handle.await {
-            Ok(value) => value,
-            Err(_) => (TcpProbeReport::default(), 0),
-        };
+        let (report, elapsed_ms): (TcpProbeReport, u64) = probe_handle.await.unwrap_or_default();
 
         if cancel_token.is_cancelled() {
             return;
         }
 
-        let (_, evidence_by_ip) = match neighbor_handle.await {
-            Ok(value) => value,
-            Err(_) => (Vec::new(), Default::default()),
-        };
+        let (_, evidence_by_ip) = neighbor_handle.await.unwrap_or_default();
 
         if cancel_token.is_cancelled() {
             return;

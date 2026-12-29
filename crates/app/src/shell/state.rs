@@ -111,10 +111,6 @@ pub(super) enum VncCredentialSource {
 }
 
 impl LaunchContext {
-    pub(super) fn vnc_resolution_message(&self) -> Option<String> {
-        self.vnc_resolution_message_for_language(AppLanguage::Chinese)
-    }
-
     pub(super) fn vnc_resolution_message_for_language(
         &self,
         language: AppLanguage,
@@ -195,10 +191,6 @@ impl PendingToolAction {
         }
     }
 
-    pub(super) fn status_message(&self) -> String {
-        self.status_message_for_language(AppLanguage::Chinese)
-    }
-
     pub(super) fn status_message_for_language(&self, language: AppLanguage) -> String {
         match self {
             Self::Direct { tool, .. } => match language {
@@ -245,12 +237,6 @@ pub(super) enum ScanResultFilter {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ScanPhase {
-    DiscoverOnline,
-    ProbeSsh,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum VisualCheckStage {
     WaitingForWindow,
     WaitingForResize(u8),
@@ -282,7 +268,6 @@ pub struct ShellApp {
     pub(super) scan_progress: Option<(usize, usize)>,
     pub(super) verify_progress: Option<(usize, usize)>,
     pub(super) scan_session_id: u64,
-    pub(super) scan_phase: Option<ScanPhase>,
     pub(super) scan_auto_verify_enabled: bool,
     pub(super) scan_cancel_token: Option<CancellationToken>,
     pub(super) scan_task_handle: Option<Handle>,

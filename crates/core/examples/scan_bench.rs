@@ -6,8 +6,14 @@ use tokio_util::sync::CancellationToken;
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let args = std::env::args().collect::<Vec<_>>();
-    let subnet = args.get(1).cloned().unwrap_or_else(|| String::from("192.168.12.0/24"));
-    let local_ip = args.get(2).cloned().unwrap_or_else(|| String::from("192.168.12.47"));
+    let subnet = args
+        .get(1)
+        .cloned()
+        .unwrap_or_else(|| String::from("192.168.12.0/24"));
+    let local_ip = args
+        .get(2)
+        .cloned()
+        .unwrap_or_else(|| String::from("192.168.12.47"));
     let ports = args
         .get(3)
         .cloned()

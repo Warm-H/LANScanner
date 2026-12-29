@@ -625,10 +625,11 @@ fn option_visible_details(details: &[String]) -> Vec<String> {
                 .take(2)
                 .map(|detail| detail.trim().to_owned()),
         );
-    } else if visible.len() == 1 && details.len() > 1 {
-        if let Some(kind_or_hint) = details.iter().find(|detail| detail_kind(detail).is_none()) {
-            visible.push(kind_or_hint.trim().to_owned());
-        }
+    } else if visible.len() == 1
+        && details.len() > 1
+        && let Some(kind_or_hint) = details.iter().find(|detail| detail_kind(detail).is_none())
+    {
+        visible.push(kind_or_hint.trim().to_owned());
     }
 
     visible

@@ -231,6 +231,7 @@ fn linux_custom_chrome_from_window_backend(backend: LinuxWindowBackend) -> Linux
     }
 }
 
+#[cfg(target_os = "linux")]
 impl LinuxCustomChrome {
     fn uses_native_decorations(self) -> bool {
         matches!(self, Self::Fallback)
