@@ -11,12 +11,12 @@ LANScanner 不只是一个局域网扫描器。它把“找设备、确认能不
 
 ### 为什么选择 LANScanner？
 
--  🚀 **一键远程：** 扫描到设备后，应用内可直接拉起 VS Code、终端、VNC 或 RustDesk，不用手动复制 IP 地址。
+- 🚀 **一键远程：** 扫描到设备后，应用内可直接拉起终端、VS Code、MobaXterm、VNC 或 RustDesk，不用手动复制 IP 地址。
 - 🔐 **验证通过后快速连接：** SSH 凭证验证成功后，可直接从应用内发起连接，免密直接登录上述远程软件，减少重复输入和来回换。
-- ⚡**体验快如闪电：**基于 Rust 构建，无论是界面反馈，还是局域网扫描速度都保持轻快流畅。
-- 🗂 **SSH 凭证管理：**常用用户名、密码可集中保存和管理，连接多台设备时更高效。
-- 🖥 **上手直接：**符合人类直觉的排版设计，打开应用的第一眼就知道如何操作，仿佛天生就会。
-- 🐳 **docker 容器连接：**可检测到目标设备的 docker 环境，支持对 docker 容器的一键远程登录（通过 Vscode 的 Dev Containers扩展）。
+- ⚡ **体验快如闪电：** 基于 Rust 构建，局域网扫描与界面反馈都保持轻快；启动时网卡探测在后台进行，窗口不会空等。
+- 🗂 **SSH 凭证管理：** 常用用户名、密码可集中保存和管理，支持多选同时验证多个用户的凭据。
+- 🖥 **现代桌面界面：** 基于系统自带 WebView2（Edge）渲染的 HTML/CSS/JS 界面，支持浅色 / 深色主题与中英文切换。
+- 🐳 **Docker 容器连接：** 可检测到目标设备的 Docker 环境，一键通过 VS Code Dev Containers 进入指定容器。
 
 ### 演示
 
@@ -28,82 +28,91 @@ LANScanner 不只是一个局域网扫描器。它把“找设备、确认能不
 
 ## 此处下载
 
-- 下载总览：https://github.com/ChickmagnetL/LANScanner/releases/latest
-- Windows 下载：https://github.com/ChickmagnetL/LANScanner/releases/latest/download/LANScanner-windows-x86_64.zip
-- macOS 下载：https://github.com/ChickmagnetL/LANScanner/releases/latest/download/LANScanner-macos.dmg
-- Linux 下载：https://github.com/ChickmagnetL/LANScanner/releases/latest/download/LANScanner-linux-x86_64.AppImage
+- 下载总览：https://github.com/Warm-H/LANScanner/releases/latest
+- Windows（x86_64，单文件便携版）：https://github.com/Warm-H/LANScanner/releases/latest/download/LANScanner.exe
 
-### ⚠️ macOS 用户注意：首次打开提示“已损坏”？
+下载后直接双击 `LANScanner.exe` 即可运行，无需安装。系统需要 Microsoft Edge WebView2 Runtime（Windows 11 与新版 Windows 10 已自带；若缺失可从微软官网安装）。
 
-macOS 安装包**没有 Apple 开发者签名，也没有做公证（notarization）**，因此从浏览器下载后首次打开会被 Gatekeeper 拦截，提示「“LANScanner”已损坏，无法打开」。文件本身没有损坏，这是 macOS 对未签名应用的拦截。
-
-把 `LANScanner.app` 拖进「应用程序」后，在终端执行下面这条命令即可（只需执行一次）：
-
-```bash
-sudo xattr -cr /Applications/LANScanner.app
-```
-
-如果 App 装在别的位置，把路径换成实际路径；不拖进「应用程序」而直接在挂载的 DMG 里运行的话，路径是 `/Volumes/LANScanner/LANScanner.app`。
-
-也可以使用 Apple 官方的方式：先双击一次让它触发拦截，再打开「系统设置 → 隐私与安全性」，在“安全性”区域点击「仍要打开」。注意 **macOS 15 (Sequoia) 及以后，Apple 已移除“按住 Control 右键 → 打开”的绕过方式**，右键打不开属正常现象。参考 Apple 官方说明：https://support.apple.com/zh-cn/102445
+当前仅提供 Windows 构建；macOS / Linux 可参考下方「构建说明」从源码编译。
 
 ---
 
 ## 🚀 使用说明
 
-1. **启动应用。**
+1. **启动应用。** 首次打开会立即显示界面，网卡信息在后台检测完成后自动填充。
 
-2. **选择网络：** 在应用界面左侧的扫描网络卡片中，点击下拉框，选择你想要扫描的网络接口。
+2. **选择网卡：** 在「扫描」页的网卡下拉框里选择要扫描的网络接口，右侧的刷新按钮可重新枚举本机网卡。
 
-   <p align="center"><img src="./picture/ChooseNetwork.jpg" alt="Choose Network" /></p>
+   <p align="center"><img src="./picture/ui-scan.jpg" alt="Scan page" /></p>
 
-3. **开始扫描：** 点击扫描按钮。见证设备、开放端口和服务在列表中实时弹出的过程。
+3. **设置扫描参数：** 确认目标网段（CIDR 格式）、端口（逗号分隔，最多 8 个）和并发数。
 
-   <p align="center"><img src="./picture/Scanning.jpg" alt="Scanning" /></p>
+4. **填写 SSH 凭据：** 在用户名输入框右侧点击箭头，可多选已保存的用户名；密码支持逗号分隔多个凭据。凭据也可以提前在「凭据」页集中管理。
 
-4. **连接设备：**
+5. **开始扫描：** 点击「开始扫描」，发现的在线主机、开放端口会实时出现在下方；点击「验证」图标即可对 SSH 可达的设备批量验证凭据。
 
-   - 在左侧 SSH 登录凭证栏填写用户名和密码，或者使用内置的凭据管理器保存 SSH 用户名和密码/密钥。然后点击下方的检测 SSH 凭证。
-   - 点击通过验证的设备，以查看可供使用的快速连接应用选项。
-   - 只需点击一下右侧栏的图标，即可快速打开对应的应用，并连接此 IP 设备。
+   <p align="center"><img src="./picture/ui-results.jpg" alt="Scan results" /></p>
 
-   <p align="center"><img src="./picture/connect.jpg" alt="Connect" /></p>
+6. **连接设备：**
+   - 设备列表会把最近连接成功、验证通过、SSH 可达的主机排在前面。
+   - 点击设备卡片打开详情抽屉，即可一键用终端、VS Code、MobaXterm、VNC 或 RustDesk 连接，也可以直接进入设备上的 Docker 容器。
+   - 扫描结果会保存在「历史」页，支持对比与 CSV 导出；「凭据」页用于管理用户名密码与 RustDesk 凭据。
+
+   <p align="center"><img src="./picture/ui-credentials.jpg" alt="Credentials page" /></p>
 
 ---
 
 ## 🏗 架构说明
 
-LANScanner 经过精心设计，采用模块化的 Workspace 架构，以确保代码的可维护性、清晰的关注点分离以及未来的可扩展性。项目主要分为以下几个专门的 crate：
+LANScanner 采用模块化的 Cargo Workspace 架构，分离业务逻辑、平台相关能力与桌面界面：
 
-- **`crates/app`**: 应用程序的主要入口和协调者。它将业务逻辑与用户界面结合在一起，处理主要的应用状态、消息路由和 shell 集成。
-- **`crates/core`**: 应用程序的核心心脏。包含网络扫描、SSH 协议处理 (`russh`)、Docker 检测和凭据管理的所有繁重工作。这部分纯粹由逻辑驱动，与 UI 无关。
-- **`crates/platform`**: 处理特定操作系统的集成和系统级操作。包括查找网络接口、启动终端模拟器或外部应用，以及窗口和进程管理。
-- **`crates/ui`**: 视觉展示层。完全使用 `Iced` 构建，包含可重用的组件（widgets）、主题、设备列表、扫描卡片和模态对话框。
+- **`crates/core`**：应用的核心逻辑。包含局域网发现与端口扫描、SSH 协议处理（`russh`）、Docker 检测、凭据与配置存储。与界面完全无关。
+- **`crates/platform`**：操作系统相关能力。包括枚举网络接口、收集邻居信息、查找与启动外部工具（终端、VS Code、MobaXterm、VNC、RustDesk）等。
+- **`crates/desktop`**：桌面应用本体。使用 `tao` + `wry` 承载系统 WebView2 窗口，界面由内嵌的 HTML/CSS/JS（`web/`）实现；通过本地自定义协议 `ls://localhost/` 提供页面与 JSON API，后端状态以全量快照推送给前端，前端操作以命令形式回传。
+
+此外：
+
+- `crates/desktop/build.rs` 负责把应用图标与版本信息嵌入 Windows 可执行文件；
+- `tools/build/` 存放各平台的一键构建脚本。
 
 ---
 
 ## 🛠 构建说明
 
-有需求修改应用的用户，在修改完代码之后可以使用项目里提供的一键构建应用脚本，这种方式极大地简化编译过程。
-
 1. **克隆仓库并进入目录：**
 
    ```bash
-   git clone https://github.com/ChickmagnetL/LANScanner.git
+   git clone https://github.com/Warm-H/LANScanner.git
    cd LANScanner
    ```
 
-2. **使用构建脚本：**
-   所有自动化构建脚本都统一存放在 `tools/build/` 目录下。Windows 环境使用 `windows.ps1`，macOS 环境使用 `macos.sh`，Linux 环境使用 `linux.sh`。
+2. **使用 Cargo 构建：**
+
+   ```bash
+   cargo build --release -p lanscanner-desktop
+   ```
+
+   产物位于 `target/release/LANScanner.exe`（Windows）；Linux / macOS 下为同名可执行文件。
+
+3. **或使用构建脚本：**
+   自动化构建脚本统一存放在 `tools/build/` 目录下：Windows 使用 `windows.ps1`，macOS 使用 `macos.sh`，Linux 使用 `linux.sh`。
+
+4. **运行测试：**
+
+   ```bash
+   cargo test --workspace
+   ```
+
+构建需要 Rust 工具链；Windows 下还需要 MSVC 生成工具与 Windows SDK（用于编译资源与嵌入图标）。
 
 ---
 
 ## 🗺 未来计划
 
-近期的项目路线图主要包括：
-
-- [x] **适配 macOS 平台 **
-- [x] **适配 Linux 平台 🐧**
+- [x] 基于 WebView2 的桌面界面重写
+- [x] 单文件便携版 Windows 构建
+- [x] 扫描历史、凭据多选与设备排序优化
+- [ ] macOS / Linux 桌面包
 
 ------
 
