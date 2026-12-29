@@ -1,0 +1,25 @@
+[package]
+name = "lanscanner-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "LANScanner"
+path = "src/main.rs"
+
+[dependencies]
+wry = "0.58"
+tao = "0.38"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "process", "io-util"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+ipnet = "2.11"
+ssh_core = { path = "../core", package = "lanscanner-core" }
+platform = { path = "../platform", package = "lanscanner-platform" }
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_Foundation"] }

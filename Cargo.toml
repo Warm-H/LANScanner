@@ -1,19 +1,17 @@
 [workspace]
 members = [
-    "crates/app",
     "crates/core",
     "crates/platform",
-    "crates/ui",
+    "crates/desktop",
 ]
 resolver = "2"
 
 [workspace.package]
 edition = "2024"
-version = "0.5.0"
+version = "0.6.0"
 license = "MIT"
 
 [workspace.dependencies]
-iced = { version = "0.14.0", features = ["image", "tokio", "svg"] }
 ipnet = "2.11"
 russh = { version = "0.57", default-features = false, features = ["flate2", "ring", "rsa"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }

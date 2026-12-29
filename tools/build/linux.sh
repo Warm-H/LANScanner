@@ -27,7 +27,7 @@ ARTIFACT_PATH="${CARGO_TARGET_DIR}/${TARGET_TRIPLE}/release/${ARTIFACT_NAME}"
 RELEASE_APPIMAGE_PATH="${RELEASE_DIR}/${APPIMAGE_NAME}"
 APPIMAGE_RESOURCES_DIR="${SCRIPT_DIR}/appimage"
 DESKTOP_FILE_PATH="${APPIMAGE_RESOURCES_DIR}/${APPIMAGE_ID}.desktop"
-ICON_SOURCE_PATH="${PROJECT_ROOT}/crates/app/assets/lanscanner.ico"
+ICON_SOURCE_PATH="${PROJECT_ROOT}/crates/platform/assets/lanscanner.ico"
 ICON_FILE_PATH="${APPIMAGE_RESOURCES_BUILD_DIR}/${APPIMAGE_ID}.png"
 BUILD_CARGO_HOME="${CARGO_HOME:-${LOCAL_CARGO_HOME}}"
 
@@ -279,7 +279,7 @@ run_checked "${CARGO_BIN}" build \
     --locked \
     --release \
     --target "${TARGET_TRIPLE}" \
-    -p lanscanner-app
+    -p lanscanner-desktop
 
 if [[ ! -f "${ARTIFACT_PATH}" ]]; then
     fail "Expected Linux artifact not found: ${ARTIFACT_PATH}"

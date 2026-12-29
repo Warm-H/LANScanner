@@ -50,7 +50,7 @@ Current macOS build behavior:
 
 - runs only on macOS `x86_64` and `arm64` hosts and builds the matching native Apple target
 - prefers a project-local cargo toolchain when present, otherwise reuses host `cargo`; if `cargo` is missing it can bootstrap Rust into `.build-tools/macos/local-tools/`
-- derives a temporary `.icns` file from `crates/app/assets/lanscanner.ico`, renders a light drag-to-Applications background into a hidden `.background/` DMG asset, stages the app beside an `Applications` symlink inside a branded `LANScanner-macos.dmg`, and applies a best-effort custom icon to the final DMG file
+- derives a temporary `.icns` file from `crates/platform/assets/lanscanner.ico`, renders a light drag-to-Applications background into a hidden `.background/` DMG asset, stages the app beside an `Applications` symlink inside a branded `LANScanner-macos.dmg`, and applies a best-effort custom icon to the final DMG file
 - stores intermediate artifacts under `.build-tools/macos/build/`
 - refreshes `release/macos/` on each run and writes only `LANScanner-macos.dmg`
 

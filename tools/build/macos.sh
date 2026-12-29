@@ -55,8 +55,8 @@ DMG_VOLUME_ICON_NAME=".VolumeIcon.icns"
 DMG_VOLUME_ICON_PATH="${DMG_STAGING_DIR}/${DMG_VOLUME_ICON_NAME}"
 DMG_BACKGROUND_STAGING_DIR="${DMG_STAGING_DIR}/${DMG_BACKGROUND_DIR_NAME}"
 DMG_STAGED_BACKGROUND_PATH="${DMG_BACKGROUND_STAGING_DIR}/${DMG_BACKGROUND_NAME}"
-ICON_SVG_SOURCE_PATH="${PROJECT_ROOT}/crates/app/assets/lanscanner_mac.svg"
-ICON_ICO_SOURCE_PATH="${PROJECT_ROOT}/crates/app/assets/lanscanner.ico"
+ICON_SVG_SOURCE_PATH="${PROJECT_ROOT}/crates/platform/assets/lanscanner_mac.svg"
+ICON_ICO_SOURCE_PATH="${PROJECT_ROOT}/crates/platform/assets/lanscanner.ico"
 BASE_ICON_PNG_PATH="${MACOS_RESOURCES_BUILD_DIR}/LANScanner.png"
 ICONSET_DIR="${MACOS_RESOURCES_BUILD_DIR}/LANScanner.iconset"
 APP_ICNS_PATH="${RESOURCES_DIR}/LANScanner.icns"
@@ -1440,7 +1440,7 @@ run_checked "${CARGO_BIN}" build \
     --locked \
     --release \
     --target "${TARGET_TRIPLE}" \
-    -p lanscanner-app
+    -p lanscanner-desktop
 
 if [[ ! -f "${ARTIFACT_PATH}" ]]; then
     fail "Expected macOS artifact not found: ${ARTIFACT_PATH}"

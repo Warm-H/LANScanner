@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.6.0] - 2026-12-29
+
+### Changed
+
+- Rebuilt the desktop UI on WebView2 (Edge): a new `crates/desktop` crate hosts an HTML/CSS/JS frontend with the existing Rust scan/SSH/credential/history backend behind a local JSON bridge.
+- Windows starts WebView2 with `--no-sandbox` because the renderer sandbox fails to start on some systems (every navigation aborts with `CONNECTION_ABORTED`); the UI only renders bundled local content.
+
+### Removed
+
+- Legacy iced-based UI crates (`crates/app`, `crates/ui`), their unused icon assets and the iced dependency.
+
 ## [0.5.0] - 2026-12-29
 
 ### Added

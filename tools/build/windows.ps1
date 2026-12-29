@@ -420,7 +420,7 @@ Invoke-Checked -FilePath $cargoExe -Arguments @(
     "--locked",
     "--release",
     "--target", "x86_64-pc-windows-msvc",
-    "-p", "lanscanner-app"
+    "-p", "lanscanner-desktop"
 )
 
 if (-not (Test-Path -LiteralPath $binaryPath)) {
