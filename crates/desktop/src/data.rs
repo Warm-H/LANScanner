@@ -615,7 +615,7 @@ mod tests {
                 device("192.168.1.9", SshPortProbeStatus::Open, DeviceStatus::Ready),
             ],
         );
-        let current = vec![
+        let current = [
             device("192.168.1.2", SshPortProbeStatus::Open, DeviceStatus::Ready),
             device(
                 "192.168.1.3",

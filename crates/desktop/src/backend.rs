@@ -1,14 +1,14 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
-use ssh_core::credential::store::{self, AppPaths, ToolKind};
+use serde_json::Value;
+use ssh_core::credential::store::{self, AppPaths};
 use ssh_core::credential::{self, Credential};
 use ssh_core::docker::Container;
 use ssh_core::network::NetworkInterface;
 use ssh_core::scanner::{
-    self, DEFAULT_SWEEP_TIMEOUT, Device, DeviceStatus, HostProbeFinding, LayeredScanDevice,
-    NeighborEvidence, PortScanConfig, SshPortProbeStatus, TcpProbeReport,
+    self, DEFAULT_SWEEP_TIMEOUT, Device, DeviceStatus, LayeredScanDevice, NeighborEvidence,
+    PortScanConfig, SshPortProbeStatus, TcpProbeReport,
 };
 use ssh_core::ssh::auth::{SCAN_VERIFY_CONCURRENCY, VerifyCredentialPair};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -17,6 +17,15 @@ use tokio_util::sync::CancellationToken;
 use crate::UserEvent;
 use crate::connect::{self, LaunchCtx};
 use crate::data::{self, HistoryDevice, ScanComparison, ScanHistoryEntry};
+
+mod demo;
+mod snapshot;
+mod util;
+
+use util::{
+    iface_key, merge_probe_finding, open_external, parse_concurrency, parse_ports, split_tokens,
+    subnet_host_count,
+};
 
 const MAX_VERIFY_USERNAMES: usize = 4;
 const MAX_VERIFY_PASSWORDS: usize = 4;
@@ -48,10 +57,10 @@ impl Lang {
 }
 
 #[derive(Clone, Debug)]
-struct ProbeInfo {
-    port: u16,
-    latency_ms: u32,
-    banner: Option<String>,
+pub(super) struct ProbeInfo {
+    pub(super) port: u16,
+    pub(super) latency_ms: u32,
+    pub(super) banner: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -101,6 +110,7 @@ pub enum Ev {
     ConnectResult(String, Result<String, String>),
     DockerLoaded(String, Result<Vec<Container>, String>),
     DockerAttached(String, Result<String, String>),
+    NetworksDetected(Vec<NetworkInterface>),
 }
 
 pub struct App {
@@ -277,11 +287,16 @@ impl App {
         mut cmd_rx: UnboundedReceiver<Value>,
         mut ev_rx: UnboundedReceiver<Ev>,
     ) {
-        if !self.demo_mode {
+        if self.demo_mode {
+            self.push_state_now();
+        } else {
+            // Paint the shell immediately and let adapter detection finish in the
+            // background: it shells out to system tools on Windows and takes long
+            // enough that awaiting it here used to leave the window blank.
+            self.refresh_networks();
+            self.push_state_now();
             connect::prewarm_tool_paths(&self.app_paths, &self.launch_caches);
-            self.refresh_networks().await;
         }
-        self.push_state_now();
         let mut ticker = tokio::time::interval(Duration::from_millis(50));
         loop {
             tokio::select! {
@@ -349,189 +364,6 @@ impl App {
         self.networks.iter().find(|network| network.id == id)
     }
 
-    fn build_state(&self) -> Value {
-        let networks: Vec<Value> = self
-            .networks
-            .iter()
-            .map(|network| {
-                json!({
-                    "id": network.id,
-                    "name": network.name,
-                    "ip_range": network.ip_range,
-                    "local_ip": network.local_ip,
-                    "iface": iface_key(network),
-                })
-            })
-            .collect();
-
-        let credentials: Vec<Value> = self
-            .credentials
-            .iter()
-            .map(|credential| {
-                json!({
-                    "id": credential.id,
-                    "username": credential.username,
-                    "has_password": credential.password.as_deref().is_some_and(|p| !p.trim().is_empty()),
-                    "password": credential.password,
-                    "can_delete": credential.can_delete,
-                })
-            })
-            .collect();
-
-        let mut ordered_devices: Vec<(usize, &LayeredScanDevice)> =
-            self.online_devices.iter().enumerate().collect();
-        ordered_devices.sort_by_key(|(index, layered)| {
-            device_sort_key(&self.recent_connected, *index, layered)
-        });
-        let devices: Vec<Value> = ordered_devices
-            .into_iter()
-            .map(|(_, layered)| {
-                let device = &layered.device;
-                let ip = device.ip.as_str();
-                let probe = self.probe_info.get(ip);
-                let verified = self.verified_creds.get(ip);
-                let ssh_open =
-                    probe.is_some() || layered.ssh_port_status == SshPortProbeStatus::Open;
-                let port = probe.map(|info| info.port).or_else(|| {
-                    (layered.ssh_port_status == SshPortProbeStatus::Open).then_some(22)
-                });
-                json!({
-                    "ip": device.ip,
-                    "name": device.name,
-                    "kind": data::identity_kind_key(device.identity_kind),
-                    "type": data::device_type_key(device.device_type),
-                    "status": status_key(device.status),
-                    "ssh_open": ssh_open,
-                    "ssh_status": ssh_status_key(layered.ssh_port_status),
-                    "port": port,
-                    "latency": probe.map(|info| info.latency_ms),
-                    "banner": probe.and_then(|info| info.banner.clone()),
-                    "verified_username": verified.map(|pair| pair.username.clone()),
-                    "verified_password": verified.and_then(|pair| pair.password.clone()),
-                    "note": self.notes.get(ip).cloned().unwrap_or_default(),
-                    "mac": self.evidence.get(ip).and_then(|e| e.mac_address.clone()),
-                    "diff": self.diff_key(ip),
-                })
-            })
-            .collect();
-
-        let history: Vec<Value> = self
-            .history
-            .iter()
-            .map(|entry| {
-                json!({
-                    "id": entry.id,
-                    "time_text": data::format_time_full(entry.scanned_at),
-                    "scanned_at": entry.scanned_at,
-                    "network_name": entry.network_name,
-                    "subnet": entry.subnet,
-                    "device_count": entry.devices.len(),
-                    "ssh_count": entry.ssh_open_count(),
-                    "verified_count": entry.verified_count(),
-                    "duration_text": data::format_duration(entry.duration_ms),
-                    "is_current": self.current_history_id.as_deref() == Some(entry.id.as_str()),
-                    "is_viewing": self
-                        .viewing_history
-                        .as_ref()
-                        .is_some_and(|viewing| viewing.id == entry.id),
-                })
-            })
-            .collect();
-
-        let logs: Vec<Value> = self
-            .logs
-            .iter()
-            .map(|entry| {
-                json!({
-                    "time": data::format_time_hms(entry.time_ms),
-                    "tone": entry.tone,
-                    "text": entry.text,
-                })
-            })
-            .collect();
-
-        let avg_latency = if self.probe_info.is_empty() {
-            None
-        } else {
-            let total: u64 = self
-                .probe_info
-                .values()
-                .map(|info| u64::from(info.latency_ms))
-                .sum();
-            Some((total / self.probe_info.len() as u64) as u32)
-        };
-
-        let docker = self.docker.as_ref().map(|view| {
-            json!({
-                "ip": view.ip,
-                "selected": view.selected,
-                "containers": view.containers.iter().map(|c| json!({
-                    "id": c.id,
-                    "name": c.name,
-                    "image": c.image,
-                    "status": c.status,
-                    "is_running": c.is_running,
-                })).collect::<Vec<_>>(),
-            })
-        });
-
-        json!({
-            "demo": self.demo,
-            "lang": match self.lang { Lang::Chinese => "zh", Lang::English => "en" },
-            "networks": networks,
-            "selected_network": self.selected_network_id,
-            "is_refreshing": self.is_refreshing,
-            "target": self.target_input,
-            "ports": self.ports_input,
-            "concurrency": self.concurrency_input,
-            "username": self.username_input,
-            "password": self.password_input,
-            "vnc_enabled": self.vnc_enabled,
-            "vnc_password": self.vnc_password,
-            "credentials": credentials,
-            "notes_ready": true,
-            "is_scanning": self.is_scanning,
-            "is_verifying": self.is_verifying,
-            "is_connecting": self.is_connecting,
-            "connection_status": self.connection_status,
-            "active_launcher": self.active_launcher.as_ref().map(|(ip, key)| json!({"ip": ip, "key": key})),
-            "scan_progress": self.scan_progress.map(|(s, t)| json!([s, t])),
-            "verify_progress": self.verify_progress.map(|(s, t)| json!([s, t])),
-            "has_scanned": self.has_scanned,
-            "devices": devices,
-            "online_count": self.online_devices.len(),
-            "avg_latency": avg_latency,
-            "elapsed_ms": self.scan_probe_elapsed_ms.or(self.scan_duration_ms),
-            "total_targets": self.scan_total_targets,
-            "comparison": self.comparison.as_ref().map(|c| json!({
-                "new": c.new_ips.len(),
-                "gone": c.gone_devices.len(),
-                "changed": c.changed_ips.len(),
-                "has_diff": c.has_differences(),
-            })),
-            "history": history,
-            "viewing_history": self.viewing_history.as_ref().map(|entry| json!({
-                "id": entry.id,
-                "title": format!("{} · {} · {}", entry.network_name, entry.subnet, data::format_time_full(entry.scanned_at)),
-                "device_count": entry.devices.len(),
-            })),
-            "logs": logs,
-            "notice": self.notice.as_ref().map(|n| json!({"tone": n.tone, "message": n.message, "seq": n.seq})),
-            "docker": docker,
-        })
-    }
-
-    fn diff_key(&self, ip: &str) -> Option<&'static str> {
-        let comparison = self.comparison.as_ref()?;
-        if comparison.new_ips.contains(ip) {
-            Some("new")
-        } else if comparison.changed_ips.contains(ip) {
-            Some("changed")
-        } else {
-            None
-        }
-    }
-
     // ------------------------------------------------------------------
     // Command handling
     // ------------------------------------------------------------------
@@ -551,7 +383,7 @@ impl App {
         match cmd.as_str() {
             "ready" => self.push_state_now(),
             "refresh_networks" => {
-                self.refresh_networks().await;
+                self.refresh_networks();
                 self.push_state_now();
             }
             "select_network" => {
@@ -778,14 +610,23 @@ impl App {
         }
     }
 
-    async fn refresh_networks(&mut self) {
+    /// Starts adapter detection in the background. The result is delivered as
+    /// [`Ev::NetworksDetected`] so the command loop stays responsive while the
+    /// platform enumerates interfaces.
+    fn refresh_networks(&mut self) {
         if self.is_refreshing || self.is_busy() {
             return;
         }
         self.is_refreshing = true;
         self.mark_dirty();
-        self.push_state_now();
-        let networks = ssh_core::network::detect_interfaces().await;
+        let ev_tx = self.ev_tx.clone();
+        tokio::spawn(async move {
+            let networks = ssh_core::network::detect_interfaces().await;
+            let _ = ev_tx.send(Ev::NetworksDetected(networks));
+        });
+    }
+
+    fn apply_detected_networks(&mut self, networks: Vec<NetworkInterface>) {
         self.is_refreshing = false;
         if self.demo_mode {
             self.mark_dirty();
@@ -1183,6 +1024,7 @@ impl App {
 
     fn handle_event(&mut self, ev: Ev) {
         match ev {
+            Ev::NetworksDetected(networks) => self.apply_detected_networks(networks),
             Ev::ScanProgress(session, scanned, total) => {
                 if session == self.scan_session {
                     self.scan_progress = Some((scanned, total));
@@ -1788,536 +1630,5 @@ impl App {
                 connect::attach_docker_container(&container, ctx, &app_paths, lang, &caches).await;
             let _ = ev_tx.send(Ev::DockerAttached(event_ip, result));
         });
-    }
-
-    // ------------------------------------------------------------------
-    // Demo data for visual preview
-    // ------------------------------------------------------------------
-
-    fn seed_demo(&mut self) {
-        let scene = self.demo.clone().unwrap_or_default();
-        let network = NetworkInterface {
-            id: "wifi-0".into(),
-            name: "WLAN".into(),
-            ip_range: "192.168.12.0/24".into(),
-            iface_type: ssh_core::network::InterfaceType::Wifi,
-            local_ip: "192.168.12.47".into(),
-        };
-        self.networks = vec![
-            network.clone(),
-            NetworkInterface {
-                id: "eth-1".into(),
-                name: "以太网".into(),
-                ip_range: "10.0.0.0/24".into(),
-                iface_type: ssh_core::network::InterfaceType::Ethernet,
-                local_ip: "10.0.0.8".into(),
-            },
-        ];
-        self.selected_network_id = Some(network.id.clone());
-        self.target_input = network.ip_range.clone();
-        self.ports_input = "22".into();
-        self.concurrency_input = "256".into();
-        self.username_input = "jetson".into();
-        self.password_input = "yahboom".into();
-        self.vnc_enabled = true;
-        self.vnc_password = "rustdesk-pass".into();
-        self.credentials = vec![
-            Credential {
-                id: "c-jetson".into(),
-                username: "jetson".into(),
-                password: Some("yahboom".into()),
-                is_preset: false,
-                can_delete: true,
-            },
-            Credential {
-                id: "c-root".into(),
-                username: "root".into(),
-                password: Some("123456".into()),
-                is_preset: false,
-                can_delete: true,
-            },
-            Credential {
-                id: "c-pi".into(),
-                username: "pi".into(),
-                password: Some("raspberry".into()),
-                is_preset: false,
-                can_delete: true,
-            },
-        ];
-
-        if scene == "idle" || scene == "scanning" {
-            if scene == "scanning" {
-                self.is_scanning = true;
-                self.scan_progress = Some((102, 508));
-                self.scan_total_targets = Some(508);
-                self.scan_started_at = Some(data::now_unix_millis() - 1200);
-                self.push_log("info", "开始扫描 192.168.12.0/24 · 端口 22 · 并发 256");
-                self.push_log("info", "网络发现与端口探测并行进行中");
-            }
-            return;
-        }
-
-        let now = data::now_unix();
-        let make_device =
-            |ip: &str, name: &str, kind, dtype, status, ssh_status| LayeredScanDevice {
-                device: Device {
-                    id: ip.into(),
-                    name: name.into(),
-                    ip: ip.into(),
-                    identity_kind: kind,
-                    device_type: dtype,
-                    status,
-                },
-                ssh_port_status: ssh_status,
-            };
-        use ssh_core::scanner::{DeviceIdentityKind as K, DeviceType as T};
-        self.online_devices = vec![
-            make_device(
-                "192.168.12.31",
-                "jetson-orin",
-                K::Jetson,
-                T::Server,
-                DeviceStatus::Ready,
-                SshPortProbeStatus::Open,
-            ),
-            make_device(
-                "192.168.12.44",
-                "ubuntu-desktop",
-                K::Computer,
-                T::Desktop,
-                DeviceStatus::Denied,
-                SshPortProbeStatus::Open,
-            ),
-            make_device(
-                "192.168.12.58",
-                "raspberrypi",
-                K::RaspberryPi,
-                T::Server,
-                DeviceStatus::Denied,
-                SshPortProbeStatus::Open,
-            ),
-            make_device(
-                "192.168.12.77",
-                "printer",
-                K::Unknown,
-                T::Desktop,
-                DeviceStatus::Untested,
-                SshPortProbeStatus::Closed,
-            ),
-        ];
-        let banners = [
-            "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.5",
-            "SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.10",
-            "SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u2",
-            "",
-        ];
-        let latencies = [383u32, 421, 298, 0];
-        for (index, layered) in self.online_devices.clone().iter().enumerate() {
-            let ip = layered.device.ip.clone();
-            if layered.ssh_port_status == SshPortProbeStatus::Open {
-                self.probe_info.insert(
-                    ip.clone(),
-                    ProbeInfo {
-                        port: 22,
-                        latency_ms: latencies[index],
-                        banner: Some(banners[index].to_owned()),
-                    },
-                );
-            }
-            self.evidence.insert(
-                ip.clone(),
-                NeighborEvidence::new(
-                    Some(format!("a4:5e:60:12:34:{:02x}", 10 + index)),
-                    None,
-                    None,
-                ),
-            );
-        }
-        self.verified_creds.insert(
-            "192.168.12.31".into(),
-            VerifyCredentialPair {
-                username: "jetson".into(),
-                password: Some("yahboom".into()),
-            },
-        );
-        self.notes
-            .insert("192.168.12.31".into(), "机器人主控（示例备注）".into());
-        self.has_scanned = true;
-        self.scan_total_targets = Some(508);
-        self.scan_probe_elapsed_ms = Some(1834);
-        self.scan_finished_at = Some(now - 120);
-        self.scan_network_name = Some("WLAN".into());
-        self.scan_subnet = Some("192.168.12.0/24".into());
-        self.current_history_id = Some("demo-current".into());
-        self.comparison = Some(ScanComparison {
-            previous_scanned_at: now - 86_400,
-            new_ips: HashSet::from(["192.168.12.58".to_owned()]),
-            gone_devices: vec![("192.168.12.90".into(), "old-host".into())],
-            changed_ips: HashSet::from(["192.168.12.44".to_owned()]),
-            ssh_opened: 0,
-            ssh_closed: 0,
-            verify_changed: 1,
-        });
-        self.logs = vec![
-            LogEntry {
-                time_ms: (now - 5) * 1000,
-                tone: "info",
-                text: "开始扫描 192.168.12.0/24 · 端口 22 · 并发 256".into(),
-            },
-            LogEntry {
-                time_ms: (now - 4) * 1000,
-                tone: "info",
-                text: "网络发现与端口探测并行进行中".into(),
-            },
-            LogEntry {
-                time_ms: (now - 3) * 1000,
-                tone: "success",
-                text: "扫描完成：4 台在线，3 台 SSH 可达（用时 1.8 s）".into(),
-            },
-            LogEntry {
-                time_ms: (now - 2) * 1000,
-                tone: "success",
-                text: "192.168.12.31 验证成功".into(),
-            },
-            LogEntry {
-                time_ms: (now - 1) * 1000,
-                tone: "error",
-                text: "192.168.12.44 凭据验证失败".into(),
-            },
-        ];
-
-        if scene == "verifying" {
-            self.is_verifying = true;
-            self.verify_progress = Some((2, 4));
-            self.verify_enqueued = 4;
-            self.verify_completed = 2;
-        }
-        if scene == "history" || scene == "credentials" {
-            // keep seeded state; page chosen by frontend from demo name
-        }
-        self.history = vec![
-            ScanHistoryEntry {
-                id: "demo-current".into(),
-                scanned_at: now - 120,
-                duration_ms: 1834,
-                network_id: "wifi-0".into(),
-                network_name: "WLAN".into(),
-                subnet: "192.168.12.0/24".into(),
-                devices: self.build_history_devices(),
-            },
-            ScanHistoryEntry {
-                id: "demo-prev".into(),
-                scanned_at: now - 86_400,
-                duration_ms: 2110,
-                network_id: "wifi-0".into(),
-                network_name: "WLAN".into(),
-                subnet: "192.168.12.0/24".into(),
-                devices: vec![
-                    HistoryDevice {
-                        ip: "192.168.12.31".into(),
-                        name: "jetson-orin".into(),
-                        mac_address: None,
-                        identity_kind: "jetson".into(),
-                        device_type: "server".into(),
-                        ssh_status: "open".into(),
-                        verify_status: "ready".into(),
-                    },
-                    HistoryDevice {
-                        ip: "192.168.12.44".into(),
-                        name: "ubuntu-desktop".into(),
-                        mac_address: None,
-                        identity_kind: "computer".into(),
-                        device_type: "desktop".into(),
-                        ssh_status: "open".into(),
-                        verify_status: "ready".into(),
-                    },
-                    HistoryDevice {
-                        ip: "192.168.12.90".into(),
-                        name: "old-host".into(),
-                        mac_address: None,
-                        identity_kind: "unknown".into(),
-                        device_type: "desktop".into(),
-                        ssh_status: "open".into(),
-                        verify_status: "untested".into(),
-                    },
-                ],
-            },
-            ScanHistoryEntry {
-                id: "demo-old".into(),
-                scanned_at: now - 172_800,
-                duration_ms: 1902,
-                network_id: "wifi-0".into(),
-                network_name: "WLAN".into(),
-                subnet: "192.168.12.0/24".into(),
-                devices: vec![
-                    HistoryDevice {
-                        ip: "192.168.12.31".into(),
-                        name: "jetson-orin".into(),
-                        mac_address: None,
-                        identity_kind: "jetson".into(),
-                        device_type: "server".into(),
-                        ssh_status: "open".into(),
-                        verify_status: "untested".into(),
-                    },
-                    HistoryDevice {
-                        ip: "192.168.12.44".into(),
-                        name: "ubuntu-desktop".into(),
-                        mac_address: None,
-                        identity_kind: "computer".into(),
-                        device_type: "desktop".into(),
-                        ssh_status: "open".into(),
-                        verify_status: "untested".into(),
-                    },
-                ],
-            },
-        ];
-    }
-}
-
-fn iface_key(network: &NetworkInterface) -> &'static str {
-    match network.iface_type {
-        ssh_core::network::InterfaceType::Wifi => "wifi",
-        ssh_core::network::InterfaceType::Ethernet => "ethernet",
-        ssh_core::network::InterfaceType::Docker => "docker",
-        ssh_core::network::InterfaceType::Other => "other",
-    }
-}
-
-fn status_key(status: DeviceStatus) -> &'static str {
-    match status {
-        DeviceStatus::Ready => "ready",
-        DeviceStatus::Denied => "denied",
-        DeviceStatus::Error => "error",
-        DeviceStatus::Untested => "untested",
-    }
-}
-
-fn ssh_status_key(status: SshPortProbeStatus) -> &'static str {
-    match status {
-        SshPortProbeStatus::Open => "open",
-        SshPortProbeStatus::Closed => "closed",
-        SshPortProbeStatus::Unchecked => "unchecked",
-    }
-}
-
-/// Ordering for the host list: recently connected devices first (newest on
-/// top), then verified hosts, then other SSH-reachable hosts, then the rest.
-fn device_sort_key(
-    recent_connected: &[String],
-    index: usize,
-    layered: &LayeredScanDevice,
-) -> (u8, usize) {
-    let ip = layered.device.ip.as_str();
-    if let Some(position) = recent_connected.iter().position(|item| item == ip) {
-        return (0, position);
-    }
-    match layered.device.status {
-        DeviceStatus::Ready => (1, index),
-        _ if layered.ssh_port_status == SshPortProbeStatus::Open => (2, index),
-        _ => (3, index),
-    }
-}
-
-fn split_tokens(text: &str) -> Vec<String> {
-    let mut tokens: Vec<String> = Vec::new();
-    for part in text.split([',', '，', ';', '；', '\n']) {
-        let token = part.trim();
-        if !token.is_empty() && !tokens.iter().any(|existing| existing == token) {
-            tokens.push(token.to_owned());
-        }
-    }
-    tokens
-}
-
-fn subnet_host_count(subnet: ipnet::Ipv4Net) -> u64 {
-    let total = 1u64 << (32 - u32::from(subnet.prefix_len()));
-    if subnet.prefix_len() >= 31 {
-        total
-    } else {
-        total.saturating_sub(2)
-    }
-}
-
-fn parse_ports(lang: Lang, text: &str) -> Result<Vec<u16>, String> {
-    let mut ports = Vec::new();
-    for part in text.split([',', '，', ' ', ';', '；', '\n']) {
-        let token = part.trim();
-        if token.is_empty() {
-            continue;
-        }
-        let Ok(port) = token.parse::<u16>() else {
-            return Err(match lang {
-                Lang::Chinese => format!("端口“{token}”无效，请输入 1-65535 的数字"),
-                Lang::English => format!("Invalid port \"{token}\". Use 1-65535."),
-            });
-        };
-        if port == 0 {
-            return Err(lang.t("端口 0 无效", "Port 0 is invalid").to_owned());
-        }
-        if !ports.contains(&port) {
-            ports.push(port);
-        }
-    }
-    if ports.is_empty() {
-        return Err(lang
-            .t(
-                "请至少填写一个 SSH 端口，例如 22",
-                "Enter at least one SSH port, e.g. 22",
-            )
-            .to_owned());
-    }
-    if ports.len() > 8 {
-        return Err(lang
-            .t(
-                "最多同时扫描 8 个端口",
-                "Up to 8 ports can be scanned at once",
-            )
-            .to_owned());
-    }
-    Ok(ports)
-}
-
-fn parse_concurrency(lang: Lang, text: &str) -> Result<usize, String> {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return Ok(DEFAULT_CONCURRENCY);
-    }
-    let Ok(value) = trimmed.parse::<usize>() else {
-        return Err(lang
-            .t(
-                "并发数必须是 1-1024 之间的整数",
-                "Concurrency must be an integer between 1 and 1024",
-            )
-            .to_owned());
-    };
-    if !(1..=1024).contains(&value) {
-        return Err(lang
-            .t(
-                "并发数超出范围，请输入 1-1024",
-                "Concurrency out of range. Enter 1-1024",
-            )
-            .to_owned());
-    }
-    Ok(value)
-}
-
-fn merge_probe_finding(map: &mut HashMap<String, ProbeInfo>, finding: &HostProbeFinding) {
-    let candidate = ProbeInfo {
-        port: finding.port,
-        latency_ms: finding.latency_ms,
-        banner: finding.banner.clone(),
-    };
-    let priority = |info: &ProbeInfo| (u8::from(info.port != 22), info.port, info.latency_ms);
-    match map.get(&finding.ip) {
-        Some(existing) if priority(existing) <= priority(&candidate) => {}
-        _ => {
-            map.insert(finding.ip.clone(), candidate);
-        }
-    }
-}
-
-fn open_external(url: &str) {
-    #[cfg(target_os = "windows")]
-    {
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", "", url])
-            .spawn();
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let _ = std::process::Command::new("open").arg(url).spawn();
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
-    }
-}
-
-#[allow(dead_code)]
-fn _keep_toolkind(_: ToolKind) {}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_ports_with_mixed_separators_and_dedupes() {
-        let ports = parse_ports(Lang::Chinese, "22, 2222，22; 8022").unwrap();
-        assert_eq!(ports, vec![22, 2222, 8022]);
-    }
-
-    #[test]
-    fn rejects_invalid_ports() {
-        assert!(parse_ports(Lang::Chinese, "abc").is_err());
-        assert!(parse_ports(Lang::English, "0").is_err());
-        assert!(parse_ports(Lang::Chinese, "  , ; ").is_err());
-        assert!(parse_ports(Lang::English, "1,2,3,4,5,6,7,8,9").is_err());
-    }
-
-    #[test]
-    fn parses_concurrency_with_default_and_bounds() {
-        assert_eq!(parse_concurrency(Lang::Chinese, "").unwrap(), 256);
-        assert_eq!(parse_concurrency(Lang::English, " 128 ").unwrap(), 128);
-        assert_eq!(parse_concurrency(Lang::Chinese, "1024").unwrap(), 1024);
-        assert!(parse_concurrency(Lang::Chinese, "0").is_err());
-        assert!(parse_concurrency(Lang::English, "1025").is_err());
-        assert!(parse_concurrency(Lang::Chinese, "many").is_err());
-    }
-
-    #[test]
-    fn splits_and_dedupes_credential_tokens() {
-        assert_eq!(
-            split_tokens("root, admin，root; pi\n"),
-            vec!["root", "admin", "pi"]
-        );
-        assert!(split_tokens("  ,; ").is_empty());
-    }
-
-    #[test]
-    fn device_sort_key_prefers_connected_then_verified_then_ssh_ready() {
-        let make = |ip: &str, status: DeviceStatus, ssh: SshPortProbeStatus| LayeredScanDevice {
-            device: Device {
-                id: ip.into(),
-                name: ip.into(),
-                ip: ip.into(),
-                identity_kind: ssh_core::scanner::DeviceIdentityKind::Unknown,
-                device_type: ssh_core::scanner::DeviceType::Desktop,
-                status,
-            },
-            ssh_port_status: ssh,
-        };
-        let devices = vec![
-            make(
-                "192.168.1.10",
-                DeviceStatus::Denied,
-                SshPortProbeStatus::Open,
-            ),
-            make(
-                "192.168.1.11",
-                DeviceStatus::Untested,
-                SshPortProbeStatus::Closed,
-            ),
-            make(
-                "192.168.1.12",
-                DeviceStatus::Ready,
-                SshPortProbeStatus::Open,
-            ),
-            make(
-                "192.168.1.13",
-                DeviceStatus::Untested,
-                SshPortProbeStatus::Open,
-            ),
-        ];
-        let recent = vec![String::from("192.168.1.10")];
-        let mut order: Vec<usize> = (0..devices.len()).collect();
-        order.sort_by_key(|index| device_sort_key(&recent, *index, &devices[*index]));
-        assert_eq!(order, vec![0, 2, 3, 1]);
-    }
-
-    #[test]
-    fn subnet_host_count_excludes_network_and_broadcast() {
-        assert_eq!(subnet_host_count("192.168.1.0/24".parse().unwrap()), 254);
-        assert_eq!(subnet_host_count("192.168.1.0/30".parse().unwrap()), 2);
-        assert_eq!(subnet_host_count("192.168.1.1/32".parse().unwrap()), 1);
     }
 }

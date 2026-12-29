@@ -291,9 +291,12 @@
   // ---------------------------------------------------------------------------
   function adapterField(s) {
     const network = selectedNetwork();
-    const disabled = isBusy() || s.is_refreshing;
-    const open = ui.openDropdown === 'adapter';
-    const label = network ? `${network.name} · ${network.ip_range}` : t('选择网卡…', 'Select adapter…');
+    const refreshing = !!s.is_refreshing;
+    const disabled = isBusy() || refreshing;
+    const open = ui.openDropdown === 'adapter' && !disabled;
+    const label = network
+      ? `${network.name} · ${network.ip_range}`
+      : (refreshing ? t('正在检测网卡…', 'Detecting adapters…') : t('选择网卡…', 'Select adapter…'));
     const menu = open ? `
       <div class="dropdown-menu" data-dd-menu="adapter">
         ${(s.networks || []).map(n => `
@@ -309,13 +312,19 @@
     return `
       <div class="field span-4">
         <label>${t('网卡', 'Adapter')}</label>
-        <div class="dropdown-anchor">
-          <button class="control select-btn ${open ? 'open' : ''} ${disabled ? 'disabled' : ''}" data-act="dd" data-dd="adapter">
-            <span class="lead">${ic(network ? ifaceIcon(network.iface) : 'wifi', 15)}</span>
-            <span class="val ${network ? '' : 'placeholder'}">${esc(label)}</span>
-            <span class="chev">${ic('chevron-down', 14)}</span>
+        <div class="adapter-row">
+          <div class="dropdown-anchor">
+            <button class="control select-btn ${open ? 'open' : ''} ${disabled ? 'disabled' : ''}" data-act="dd" data-dd="adapter" title="${esc(label)}">
+              <span class="lead">${ic(network ? ifaceIcon(network.iface) : 'wifi', 15)}</span>
+              <span class="val ${network ? '' : 'placeholder'}">${esc(label)}</span>
+              <span class="chev">${ic('chevron-down', 14)}</span>
+            </button>
+            ${menu}
+          </div>
+          <button class="control refresh-btn ${refreshing ? 'spinning' : ''}" data-act="refresh-net"
+            title="${t('刷新网卡', 'Refresh adapters')}" aria-label="${t('刷新网卡', 'Refresh adapters')}" ${disabled ? 'disabled' : ''}>
+            ${ic('refresh', 16)}
           </button>
-          ${menu}
         </div>
       </div>`;
   }
@@ -1058,6 +1067,14 @@
         ui.openDropdown = null;
         if (ds.page !== 'credentials') { ui.editingUser = null; ui.editPassword = ''; }
         render();
+        break;
+      }
+      case 'refresh-net': {
+        if (!isBusy() && !s.is_refreshing) {
+          ui.openDropdown = null;
+          send({ cmd: 'refresh_networks' });
+          render();
+        }
         break;
       }
       case 'theme': {

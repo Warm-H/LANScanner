@@ -7,6 +7,12 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - Application icon embedded into the executable (icon resource + window icon) and a single-file portable build under `dist/LANScanner.exe`.
+- "Refresh adapters" button next to the adapter picker (manual `refresh_networks`), plus a first-paint splash so the window is never blank on startup.
+
+### Changed
+
+- Startup no longer blocks on adapter detection: the window paints immediately with a "syncing adapters" state while interfaces are enumerated in the background.
+- Split the desktop backend into `backend.rs` plus `backend/{snapshot,demo,util}.rs` and moved pure helpers into tested functions.
 
 ### Fixed
 
