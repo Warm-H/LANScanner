@@ -158,6 +158,7 @@ pub struct App {
     task_handles: Vec<tokio::task::JoinHandle<()>>,
     pending_history_update: bool,
 
+    launch_caches: std::sync::Arc<connect::LaunchCaches>,
     logs: Vec<LogEntry>,
     notice: Option<Notice>,
     notice_seq: u64,
@@ -255,6 +256,7 @@ impl App {
             cancel_token: None,
             task_handles: Vec::new(),
             pending_history_update: false,
+            launch_caches: connect::LaunchCaches::new(),
             logs: Vec::new(),
             notice: None,
             notice_seq: 0,
@@ -274,6 +276,7 @@ impl App {
         mut ev_rx: UnboundedReceiver<Ev>,
     ) {
         if !self.demo_mode {
+            connect::prewarm_tool_paths(&self.app_paths, &self.launch_caches);
             self.refresh_networks().await;
         }
         self.push_state_now();
@@ -1690,14 +1693,19 @@ impl App {
         let lang = self.lang;
 
         if tool == "docker" {
+            if let Some(containers) = self.launch_caches.cached_docker(&ip) {
+                self.handle_event(Ev::DockerLoaded(ip, Ok(containers)));
+                return;
+            }
             self.connection_status = Some(
                 self.lang
                     .t("正在读取远程 Docker 容器列表", "Loading Docker containers")
                     .to_owned(),
             );
             self.mark_dirty();
+            let caches = std::sync::Arc::clone(&self.launch_caches);
             tokio::spawn(async move {
-                let result = connect::list_docker_containers(&ctx).await;
+                let result = connect::list_docker_containers(&ctx, &caches).await;
                 let _ = ev_tx.send(Ev::DockerLoaded(ip, result));
             });
             return;
@@ -1721,8 +1729,9 @@ impl App {
                 .to_owned(),
         });
         self.mark_dirty();
+        let caches = std::sync::Arc::clone(&self.launch_caches);
         tokio::spawn(async move {
-            let result = connect::launch_tool(&tool, ctx, &app_paths, lang).await;
+            let result = connect::launch_tool(&tool, ctx, &app_paths, lang, &caches).await;
             let _ = ev_tx.send(Ev::ConnectResult(result));
         });
     }
@@ -1757,8 +1766,10 @@ impl App {
         let app_paths = self.app_paths.clone();
         let lang = self.lang;
         self.mark_dirty();
+        let caches = std::sync::Arc::clone(&self.launch_caches);
         tokio::spawn(async move {
-            let result = connect::attach_docker_container(&container, ctx, &app_paths, lang).await;
+            let result =
+                connect::attach_docker_container(&container, ctx, &app_paths, lang, &caches).await;
             let _ = ev_tx.send(Ev::DockerAttached(result));
         });
     }

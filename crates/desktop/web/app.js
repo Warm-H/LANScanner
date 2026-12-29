@@ -25,6 +25,7 @@
       noteDraft: null,
       noteDraftIp: null,
       dockerSelected: null,
+      pendingLauncher: null,
       demoInit: false,
     },
   };
@@ -821,7 +822,8 @@
       { key: 'docker', label: 'Docker', icon: 'container', color: '#0891b2', bg: 'rgba(8,145,178,.12)' },
       { key: 'rustdesk', label: 'RustDesk', icon: 'desktop', color: '#4f46e5', bg: 'rgba(79,70,229,.12)' },
     ];
-    const activeKey = s.active_launcher && s.active_launcher.ip === d.ip ? s.active_launcher.key : null;
+    const pendingHere = ui.pendingLauncher && ui.pendingLauncher.ip === d.ip ? ui.pendingLauncher.tool : null;
+    const activeKey = pendingHere || (s.active_launcher && s.active_launcher.ip === d.ip ? s.active_launcher.key : null);
     const noteValue = ui.noteDraftIp === d.ip && ui.noteDraft != null ? ui.noteDraft : (d.note || '');
     const cred = d.verified_username ? `${d.verified_username}${d.verified_password ? ` / ${d.verified_password}` : ''}` : '--';
 
@@ -1005,6 +1007,7 @@
       ui.lastNoticeSeq = s.notice.seq;
       pushToast(s.notice.tone || 'info', s.notice.message);
     }
+    if (ui.pendingLauncher && !s.is_connecting) ui.pendingLauncher = null;
     if (s.docker) {
       const ids = (s.docker.containers || []).map(c => c.id);
       if (!ids.includes(ui.dockerSelected)) ui.dockerSelected = s.docker.selected || ids[0] || null;
@@ -1083,7 +1086,11 @@
       }
       case 'launch': {
         const ip = ds.ip || ui.drawerIp;
-        if (ip) send({ cmd: 'launch', ip, tool: ds.tool });
+        if (ip) {
+          ui.pendingLauncher = { ip, tool: ds.tool };
+          render();
+          send({ cmd: 'launch', ip, tool: ds.tool });
+        }
         break;
       }
       case 'toggle-log': ui.logOpen = !ui.logOpen; render(); break;

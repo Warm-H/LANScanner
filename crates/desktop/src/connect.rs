@@ -1,5 +1,7 @@
-use std::path::PathBuf;
-use std::time::Duration;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use platform::launcher;
 use ssh_core::credential::store::{AppPaths, ToolKind};
@@ -9,6 +11,9 @@ use ssh_core::ssh::auth::{self, LaunchAuthConsumer, LaunchAuthPreparation};
 use crate::backend::Lang;
 
 const RUSTDESK_DIRECT_IP_PORT: u16 = 21118;
+const RUSTDESK_PROBE_TIMEOUT: Duration = Duration::from_millis(1000);
+const AUTH_CACHE_TTL: Duration = Duration::from_secs(120);
+const DOCKER_CACHE_TTL: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Debug)]
 pub struct LaunchCtx {
@@ -19,22 +24,144 @@ pub struct LaunchCtx {
     pub vnc_password: Option<String>,
 }
 
-fn resolve_tool_path(app_paths: &AppPaths, tool: ToolKind) -> Option<PathBuf> {
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct AuthCacheKey {
+    ip: String,
+    username: String,
+    password: Option<String>,
+    consumer: &'static str,
+}
+
+struct CachedAuth {
+    at: Instant,
+    preparation: LaunchAuthPreparation,
+}
+
+struct CachedContainers {
+    at: Instant,
+    containers: Vec<Container>,
+}
+
+/// Short-lived caches that make repeated quick-connect launches feel instant:
+/// tool paths from the app finder, successful SSH launch-auth preparations and
+/// the last remote Docker container list per host.
+#[derive(Default)]
+pub struct LaunchCaches {
+    auth: Mutex<HashMap<AuthCacheKey, CachedAuth>>,
+    tool_paths: Mutex<HashMap<&'static str, PathBuf>>,
+    docker: Mutex<HashMap<String, CachedContainers>>,
+}
+
+impl LaunchCaches {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    fn cached_auth(&self, key: &AuthCacheKey) -> Option<LaunchAuthPreparation> {
+        let entries = self.auth.lock().ok()?;
+        let entry = entries.get(key)?;
+        (entry.at.elapsed() < AUTH_CACHE_TTL).then(|| entry.preparation.clone())
+    }
+
+    fn remember_auth_at(&self, key: AuthCacheKey, preparation: LaunchAuthPreparation, at: Instant) {
+        if let Ok(mut entries) = self.auth.lock() {
+            entries.insert(key, CachedAuth { at, preparation });
+        }
+    }
+
+    fn remember_auth(&self, key: AuthCacheKey, preparation: LaunchAuthPreparation) {
+        self.remember_auth_at(key, preparation, Instant::now());
+    }
+
+    fn cached_tool_path(&self, tool: ToolKind) -> Option<PathBuf> {
+        self.tool_paths.lock().ok()?.get(tool_key(tool)).cloned()
+    }
+
+    fn remember_tool_path(&self, tool: ToolKind, path: &Path) {
+        if let Ok(mut paths) = self.tool_paths.lock() {
+            paths.insert(tool_key(tool), path.to_path_buf());
+        }
+    }
+
+    pub fn cached_docker(&self, ip: &str) -> Option<Vec<Container>> {
+        let entries = self.docker.lock().ok()?;
+        let entry = entries.get(ip)?;
+        (entry.at.elapsed() < DOCKER_CACHE_TTL).then(|| entry.containers.clone())
+    }
+
+    fn remember_docker(&self, ip: &str, containers: &[Container]) {
+        if let Ok(mut entries) = self.docker.lock() {
+            entries.insert(
+                ip.to_owned(),
+                CachedContainers {
+                    at: Instant::now(),
+                    containers: containers.to_vec(),
+                },
+            );
+        }
+    }
+}
+
+fn tool_key(tool: ToolKind) -> &'static str {
+    match tool {
+        ToolKind::Vscode => "vscode",
+        ToolKind::Mobaxterm => "mobaxterm",
+        ToolKind::VncViewer => "vncviewer",
+        ToolKind::RustDesk => "rustdesk",
+    }
+}
+
+fn consumer_key(consumer: LaunchAuthConsumer) -> &'static str {
+    match consumer {
+        LaunchAuthConsumer::VscodeLike => "vscode-like",
+        LaunchAuthConsumer::Mobaxterm => "mobaxterm",
+        LaunchAuthConsumer::Shell => "shell",
+    }
+}
+
+fn find_tool_path(app_paths: &AppPaths, tool: ToolKind) -> Option<PathBuf> {
     app_paths
         .path_buf_for(tool)
         .filter(|path| platform::app_finder::is_launchable_tool_path(path))
         .or_else(|| platform::app_finder::find_tool(tool))
 }
 
-fn require_tool(app_paths: &AppPaths, tool: ToolKind) -> Result<PathBuf, String> {
-    resolve_tool_path(app_paths, tool)
-        .ok_or_else(|| platform::app_finder::unresolved_tool_path_notice(tool))
+async fn resolve_tool_path(
+    app_paths: &AppPaths,
+    tool: ToolKind,
+    caches: &Arc<LaunchCaches>,
+) -> Result<PathBuf, String> {
+    if let Some(path) = caches.cached_tool_path(tool) {
+        return Ok(path);
+    }
+    let app_paths = app_paths.clone();
+    let caches = Arc::clone(caches);
+    let result = tokio::task::spawn_blocking(move || {
+        find_tool_path(&app_paths, tool)
+            .ok_or_else(|| platform::app_finder::unresolved_tool_path_notice(tool))
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+    let path = result?;
+    caches.remember_tool_path(tool, &path);
+    Ok(path)
 }
 
 async fn prepare_auth(
     ctx: &LaunchCtx,
     consumer: LaunchAuthConsumer,
+    caches: &Arc<LaunchCaches>,
 ) -> Result<LaunchAuthPreparation, String> {
+    let key = AuthCacheKey {
+        ip: ctx.device_ip.clone(),
+        username: ctx.username.clone(),
+        password: ctx.password.clone(),
+        consumer: consumer_key(consumer),
+    };
+    if let Some(preparation) = caches.cached_auth(&key) {
+        return Ok(preparation);
+    }
+
     let preparation = auth::prepare_launch_auth_for_consumer(
         &ctx.device_ip,
         &ctx.username,
@@ -45,8 +172,49 @@ async fn prepare_auth(
     .await;
     match preparation {
         LaunchAuthPreparation::HardFailure { reason } => Err(reason),
-        other => Ok(other),
+        other => {
+            caches.remember_auth(key, other.clone());
+            Ok(other)
+        }
     }
+}
+
+/// Resolves local launcher paths in the background once so the first click on a
+/// launcher does not pay for the app finder scan.
+pub fn prewarm_tool_paths(app_paths: &AppPaths, caches: &Arc<LaunchCaches>) {
+    let app_paths = app_paths.clone();
+    let caches = Arc::clone(caches);
+    tokio::task::spawn_blocking(move || {
+        for tool in [
+            ToolKind::Vscode,
+            ToolKind::Mobaxterm,
+            ToolKind::VncViewer,
+            ToolKind::RustDesk,
+        ] {
+            if caches.cached_tool_path(tool).is_some() {
+                continue;
+            }
+            if let Some(path) = find_tool_path(&app_paths, tool) {
+                caches.remember_tool_path(tool, &path);
+            }
+        }
+    });
+}
+
+/// Resolves the launcher executable and prepares SSH auth concurrently so the
+/// slow first-time tool lookup (app finder) overlaps with the SSH probe.
+async fn resolve_path_and_auth(
+    tool: ToolKind,
+    ctx: &LaunchCtx,
+    consumer: LaunchAuthConsumer,
+    app_paths: &AppPaths,
+    caches: &Arc<LaunchCaches>,
+) -> Result<(PathBuf, LaunchAuthPreparation), String> {
+    let (path, preparation) = tokio::join!(
+        resolve_tool_path(app_paths, tool, caches),
+        prepare_auth(ctx, consumer, caches)
+    );
+    Ok((path?, preparation?))
 }
 
 pub async fn launch_tool(
@@ -54,10 +222,11 @@ pub async fn launch_tool(
     ctx: LaunchCtx,
     app_paths: &AppPaths,
     lang: Lang,
+    caches: &Arc<LaunchCaches>,
 ) -> Result<String, String> {
     match tool_key {
         "shell" => {
-            let preparation = prepare_auth(&ctx, LaunchAuthConsumer::Shell).await?;
+            let preparation = prepare_auth(&ctx, LaunchAuthConsumer::Shell, caches).await?;
             launcher::launch_shell_ssh(&ctx.device_ip, &ctx.username, &preparation).map_err(
                 |error| {
                     format!(
@@ -71,8 +240,14 @@ pub async fn launch_tool(
                 .to_owned())
         }
         "vscode" => {
-            let path = require_tool(app_paths, ToolKind::Vscode)?;
-            let preparation = prepare_auth(&ctx, LaunchAuthConsumer::VscodeLike).await?;
+            let (path, preparation) = resolve_path_and_auth(
+                ToolKind::Vscode,
+                &ctx,
+                LaunchAuthConsumer::VscodeLike,
+                app_paths,
+                caches,
+            )
+            .await?;
             launcher::launch_vscode_ssh(&path, &ctx.device_ip, &ctx.username, &preparation)
                 .map_err(|error| {
                     format!(
@@ -83,8 +258,14 @@ pub async fn launch_tool(
             Ok(lang.t("已启动 VS Code", "VS Code launched").to_owned())
         }
         "mobaxterm" => {
-            let path = require_tool(app_paths, ToolKind::Mobaxterm)?;
-            let preparation = prepare_auth(&ctx, LaunchAuthConsumer::Mobaxterm).await?;
+            let (path, preparation) = resolve_path_and_auth(
+                ToolKind::Mobaxterm,
+                &ctx,
+                LaunchAuthConsumer::Mobaxterm,
+                app_paths,
+                caches,
+            )
+            .await?;
             launcher::launch_mobaxterm_ssh(
                 &path,
                 &ctx.device_ip,
@@ -101,7 +282,7 @@ pub async fn launch_tool(
             Ok(lang.t("已启动 MobaXterm", "MobaXterm launched").to_owned())
         }
         "vnc" => {
-            let path = require_tool(app_paths, ToolKind::VncViewer)?;
+            let path = resolve_tool_path(app_paths, ToolKind::VncViewer, caches).await?;
             let outcome = launcher::launch_vncviewer(
                 &path,
                 &ctx.device_ip,
@@ -126,8 +307,12 @@ pub async fn launch_tool(
             }
         }
         "rustdesk" => {
-            let path = require_tool(app_paths, ToolKind::RustDesk)?;
-            probe_rustdesk_direct_ip(&ctx.device_ip).await?;
+            let (path, probe) = tokio::join!(
+                resolve_tool_path(app_paths, ToolKind::RustDesk, caches),
+                probe_rustdesk_direct_ip(&ctx.device_ip)
+            );
+            probe?;
+            let path = path?;
             launcher::launch_rustdesk(&path, &ctx.device_ip, ctx.vnc_password.as_deref()).map_err(
                 |error| {
                     format!(
@@ -159,7 +344,7 @@ pub async fn launch_tool(
 async fn probe_rustdesk_direct_ip(device_ip: &str) -> Result<(), String> {
     let endpoint = format!("{device_ip}:{RUSTDESK_DIRECT_IP_PORT}");
     let connect = tokio::time::timeout(
-        Duration::from_secs(3),
+        RUSTDESK_PROBE_TIMEOUT,
         tokio::net::TcpStream::connect(endpoint.as_str()),
     )
     .await;
@@ -177,10 +362,19 @@ async fn probe_rustdesk_direct_ip(device_ip: &str) -> Result<(), String> {
     }
 }
 
-pub async fn list_docker_containers(ctx: &LaunchCtx) -> Result<Vec<Container>, String> {
-    docker::list_containers(&ctx.device_ip, &ctx.username, ctx.password.as_deref())
-        .await
-        .map_err(|error| error.to_string())
+pub async fn list_docker_containers(
+    ctx: &LaunchCtx,
+    caches: &Arc<LaunchCaches>,
+) -> Result<Vec<Container>, String> {
+    if let Some(containers) = caches.cached_docker(&ctx.device_ip) {
+        return Ok(containers);
+    }
+    let containers =
+        docker::list_containers(&ctx.device_ip, &ctx.username, ctx.password.as_deref())
+            .await
+            .map_err(|error| error.to_string())?;
+    caches.remember_docker(&ctx.device_ip, &containers);
+    Ok(containers)
 }
 
 pub async fn attach_docker_container(
@@ -188,9 +382,16 @@ pub async fn attach_docker_container(
     ctx: LaunchCtx,
     app_paths: &AppPaths,
     lang: Lang,
+    caches: &Arc<LaunchCaches>,
 ) -> Result<String, String> {
-    let path = require_tool(app_paths, ToolKind::Vscode)?;
-    let preparation = prepare_auth(&ctx, LaunchAuthConsumer::VscodeLike).await?;
+    let (path, preparation) = resolve_path_and_auth(
+        ToolKind::Vscode,
+        &ctx,
+        LaunchAuthConsumer::VscodeLike,
+        app_paths,
+        caches,
+    )
+    .await?;
 
     if !container.is_running {
         docker::restart_container(
@@ -244,4 +445,74 @@ pub async fn attach_docker_container(
         ),
         container.name
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key() -> AuthCacheKey {
+        AuthCacheKey {
+            ip: "192.168.1.2".into(),
+            username: "root".into(),
+            password: Some("pw".into()),
+            consumer: "shell",
+        }
+    }
+
+    #[test]
+    fn auth_cache_hits_within_ttl_and_expires_afterwards() {
+        let caches = LaunchCaches::default();
+        let preparation = LaunchAuthPreparation::PasswordFallback {
+            reason: String::from("no key"),
+        };
+        caches.remember_auth_at(key(), preparation.clone(), Instant::now());
+        assert_eq!(caches.cached_auth(&key()), Some(preparation));
+
+        let expired = LaunchCaches::default();
+        expired.remember_auth_at(
+            key(),
+            LaunchAuthPreparation::PasswordFallback {
+                reason: String::from("no key"),
+            },
+            Instant::now() - AUTH_CACHE_TTL - Duration::from_secs(1),
+        );
+        assert!(expired.cached_auth(&key()).is_none());
+    }
+
+    #[test]
+    fn auth_cache_is_scoped_by_consumer_and_credentials() {
+        let caches = LaunchCaches::default();
+        caches.remember_auth_at(
+            key(),
+            LaunchAuthPreparation::PasswordFallback {
+                reason: String::from("no key"),
+            },
+            Instant::now(),
+        );
+        let mut other_consumer = key();
+        other_consumer.consumer = "mobaxterm";
+        let mut other_password = key();
+        other_password.password = Some("different".into());
+        assert!(caches.cached_auth(&other_consumer).is_none());
+        assert!(caches.cached_auth(&other_password).is_none());
+    }
+
+    #[test]
+    fn docker_cache_expires_and_is_per_host() {
+        let caches = LaunchCaches::default();
+        let container = Container {
+            id: "abc".into(),
+            name: "web".into(),
+            image: "nginx".into(),
+            status: "Up".into(),
+            is_running: true,
+        };
+        caches.remember_docker("192.168.1.2", std::slice::from_ref(&container));
+        assert_eq!(
+            caches.cached_docker("192.168.1.2").map(|c| c.len()),
+            Some(1)
+        );
+        assert!(caches.cached_docker("192.168.1.3").is_none());
+    }
 }
