@@ -165,6 +165,15 @@
     return 'network';
   }
 
+  function splitUsernames(text) {
+    const seen = [];
+    String(text || '').split(/[,，;；\n]/).forEach(part => {
+      const name = part.trim();
+      if (name && !seen.includes(name)) seen.push(name);
+    });
+    return seen;
+  }
+
   function selectedNetwork() {
     const s = S.state;
     return s && s.networks ? s.networks.find(n => n.id === s.selected_network) : null;
@@ -313,19 +322,31 @@
 
   function userDropdown(s) {
     if (ui.openDropdown !== 'user') return '';
-    const items = (s.credentials || []).map(c => `
-      <button class="dropdown-item ${c.username === s.username ? 'selected' : ''}" data-act="user" data-username="${esc(c.username)}">
-        <span class="di-icon">${ic('key', 14)}</span>
+    const selected = splitUsernames(s.username);
+    const creds = s.credentials || [];
+    const allSelected = creds.length > 0 && creds.every(c => selected.includes(c.username));
+    const items = creds.map(c => {
+      const active = selected.includes(c.username);
+      return `
+      <button class="dropdown-item ${active ? 'selected' : ''}" data-act="user" data-username="${esc(c.username)}">
+        <span class="di-icon">${active ? ic('check', 14) : ic('key', 14)}</span>
         <span class="di-main">
           <div class="di-title">${esc(c.username)}</div>
           <div class="di-sub">${c.has_password ? '•'.repeat(Math.min((c.password || '').length, 10)) : t('未保存密码', 'No password saved')}</div>
         </span>
-        ${c.username === s.username ? `<span class="di-check">${ic('check', 14)}</span>` : ''}
-      </button>`).join('') || `<div class="dropdown-item"><span class="di-sub">${t('还没有保存的凭据', 'No saved credentials')}</span></div>`;
+        <span class="di-check" style="${active ? '' : 'visibility:hidden'}">${ic('check', 14)}</span>
+      </button>`;
+    }).join('') || `<div class="dropdown-item"><span class="di-sub">${t('还没有保存的凭据', 'No saved credentials')}</span></div>`;
     return `
       <div class="dropdown-menu right" data-dd-menu="user">
+        ${creds.length > 1 ? `<div class="dropdown-item" style="cursor:default"><span class="di-main"><div class="di-sub">${t('点击可多选，再次点击取消', 'Click to multi-select, click again to remove')}</div></span></div>` : ''}
         ${items}
         <div class="dropdown-foot">
+          ${creds.length > 1 ? `
+          <button class="dropdown-item" data-act="user-all">
+            <span class="di-icon">${ic(allSelected ? 'x' : 'check', 14)}</span>
+            <span class="di-main"><div class="di-title">${allSelected ? t('清空所选', 'Clear selection') : t('全选', 'Select all')}</div></span>
+          </button>` : ''}
           <button class="dropdown-item" data-act="page" data-page="credentials">
             <span class="di-icon">${ic('key', 14)}</span>
             <span class="di-main"><div class="di-title">${t('管理凭据', 'Manage credentials')}</div></span>
@@ -996,6 +1017,10 @@
       if (ready) { ui.drawerIp = ready.ip; ui.drawerAnimFor = ready.ip; }
     }
     if (scene === 'help') { ui.helpOpen = true; ui.helpAnim = true; }
+    if (scene === 'users') {
+      ui.openDropdown = 'user';
+      send({ cmd: 'set_username', value: 'jetson, root' });
+    }
   }
 
   window.__applyState = function (s) {
@@ -1058,8 +1083,23 @@
         break;
       }
       case 'user': {
-        ui.openDropdown = null;
-        send({ cmd: 'select_user', username: ds.username });
+        const selected = splitUsernames(s.username);
+        const name = ds.username;
+        const index = selected.indexOf(name);
+        if (index >= 0) selected.splice(index, 1);
+        else selected.push(name);
+        ui.openDropdown = 'user';
+        send({ cmd: 'set_username', value: selected.join(', ') });
+        render();
+        break;
+      }
+      case 'user-all': {
+        const creds = s.credentials || [];
+        const selected = splitUsernames(s.username);
+        const allSelected = creds.length > 0 && creds.every(c => selected.includes(c.username));
+        const next = allSelected ? [] : creds.map(c => c.username);
+        ui.openDropdown = 'user';
+        send({ cmd: 'set_username', value: next.join(', ') });
         render();
         break;
       }

@@ -1,6 +1,7 @@
 /target/
 /.build-tools/
 /release/
+/dist/
 /.visual-check*/
 
 # OS metadata

@@ -20,6 +20,7 @@ pub enum UserEvent {
     Capture(String),
 }
 
+const WINDOW_ICON_PNG: &[u8] = include_bytes!("../../platform/assets/lanscanner_256.png");
 const INDEX_HTML: &str = include_str!("../web/index.html");
 const APP_CSS: &str = include_str!("../web/app.css");
 const APP_JS: &str = include_str!("../web/app.js");
@@ -28,6 +29,13 @@ fn build_html() -> String {
     INDEX_HTML
         .replace("/*__STYLE__*/", APP_CSS)
         .replace("/*__SCRIPT__*/", APP_JS)
+}
+
+fn load_window_icon() -> Option<tao::window::Icon> {
+    let image = image::load_from_memory(WINDOW_ICON_PNG).ok()?;
+    let rgba = image.to_rgba8();
+    let (width, height) = (rgba.width(), rgba.height());
+    tao::window::Icon::from_rgba(rgba.into_raw(), width, height).ok()
 }
 
 fn main() {
@@ -62,6 +70,7 @@ fn main() {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let mut window_builder = WindowBuilder::new()
         .with_title("LANScanner")
+        .with_window_icon(load_window_icon())
         .with_inner_size(LogicalSize::new(1180.0, 840.0))
         .with_min_inner_size(LogicalSize::new(1060.0, 720.0));
     if let Some(monitor) = event_loop.primary_monitor() {

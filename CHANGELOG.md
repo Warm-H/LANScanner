@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [0.6.0] - 2026-12-29
 
+### Added
+
+- Application icon embedded into the executable (icon resource + window icon) and a single-file portable build under `dist/LANScanner.exe`.
+
+### Fixed
+
+- Username dropdown now supports multi-selecting saved credentials (toggle items, select all / clear) instead of closing after one pick.
+- Host list now places recently connected and verified hosts first, followed by other SSH-reachable hosts.
+
 ### Changed
 
 - Rebuilt the desktop UI on WebView2 (Edge): a new `crates/desktop` crate hosts an HTML/CSS/JS frontend with the existing Rust scan/SSH/credential/history backend behind a local JSON bridge.

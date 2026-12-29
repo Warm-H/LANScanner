@@ -98,9 +98,9 @@ pub enum Ev {
     ScanDone(u64),
     VerifyResult(u64, String, DeviceStatus, Option<VerifyCredentialPair>),
     VerifyDone(u64),
-    ConnectResult(Result<String, String>),
+    ConnectResult(String, Result<String, String>),
     DockerLoaded(String, Result<Vec<Container>, String>),
-    DockerAttached(Result<String, String>),
+    DockerAttached(String, Result<String, String>),
 }
 
 pub struct App {
@@ -159,6 +159,7 @@ pub struct App {
     pending_history_update: bool,
 
     launch_caches: std::sync::Arc<connect::LaunchCaches>,
+    recent_connected: Vec<String>,
     logs: Vec<LogEntry>,
     notice: Option<Notice>,
     notice_seq: u64,
@@ -257,6 +258,7 @@ impl App {
             task_handles: Vec::new(),
             pending_history_update: false,
             launch_caches: connect::LaunchCaches::new(),
+            recent_connected: Vec::new(),
             logs: Vec::new(),
             notice: None,
             notice_seq: 0,
@@ -376,10 +378,14 @@ impl App {
             })
             .collect();
 
-        let devices: Vec<Value> = self
-            .online_devices
-            .iter()
-            .map(|layered| {
+        let mut ordered_devices: Vec<(usize, &LayeredScanDevice)> =
+            self.online_devices.iter().enumerate().collect();
+        ordered_devices.sort_by_key(|(index, layered)| {
+            device_sort_key(&self.recent_connected, *index, layered)
+        });
+        let devices: Vec<Value> = ordered_devices
+            .into_iter()
+            .map(|(_, layered)| {
                 let device = &layered.device;
                 let ip = device.ip.as_str();
                 let probe = self.probe_info.get(ip);
@@ -1169,6 +1175,12 @@ impl App {
     // Events
     // ------------------------------------------------------------------
 
+    fn remember_connected(&mut self, ip: &str) {
+        self.recent_connected.retain(|item| item != ip);
+        self.recent_connected.insert(0, ip.to_owned());
+        self.recent_connected.truncate(16);
+    }
+
     fn handle_event(&mut self, ev: Ev) {
         match ev {
             Ev::ScanProgress(session, scanned, total) => {
@@ -1258,12 +1270,13 @@ impl App {
                 }
                 self.mark_dirty();
             }
-            Ev::ConnectResult(result) => {
+            Ev::ConnectResult(ip, result) => {
                 self.is_connecting = false;
                 self.connection_status = None;
                 self.active_launcher = None;
                 match result {
                     Ok(message) => {
+                        self.remember_connected(&ip);
                         self.push_log("success", message.clone());
                         self.set_notice("success", message);
                     }
@@ -1299,12 +1312,13 @@ impl App {
                 }
                 self.mark_dirty();
             }
-            Ev::DockerAttached(result) => {
+            Ev::DockerAttached(ip, result) => {
                 self.is_connecting = false;
                 self.connection_status = None;
                 self.active_launcher = None;
                 match result {
                     Ok(message) => {
+                        self.remember_connected(&ip);
                         self.push_log("success", message.clone());
                         self.set_notice("success", message);
                         self.docker = None;
@@ -1730,9 +1744,10 @@ impl App {
         });
         self.mark_dirty();
         let caches = std::sync::Arc::clone(&self.launch_caches);
+        let event_ip = ctx.device_ip.clone();
         tokio::spawn(async move {
             let result = connect::launch_tool(&tool, ctx, &app_paths, lang, &caches).await;
-            let _ = ev_tx.send(Ev::ConnectResult(result));
+            let _ = ev_tx.send(Ev::ConnectResult(event_ip, result));
         });
     }
 
@@ -1767,10 +1782,11 @@ impl App {
         let lang = self.lang;
         self.mark_dirty();
         let caches = std::sync::Arc::clone(&self.launch_caches);
+        let event_ip = ip.clone();
         tokio::spawn(async move {
             let result =
                 connect::attach_docker_container(&container, ctx, &app_paths, lang, &caches).await;
-            let _ = ev_tx.send(Ev::DockerAttached(result));
+            let _ = ev_tx.send(Ev::DockerAttached(event_ip, result));
         });
     }
 
@@ -2084,6 +2100,24 @@ fn ssh_status_key(status: SshPortProbeStatus) -> &'static str {
     }
 }
 
+/// Ordering for the host list: recently connected devices first (newest on
+/// top), then verified hosts, then other SSH-reachable hosts, then the rest.
+fn device_sort_key(
+    recent_connected: &[String],
+    index: usize,
+    layered: &LayeredScanDevice,
+) -> (u8, usize) {
+    let ip = layered.device.ip.as_str();
+    if let Some(position) = recent_connected.iter().position(|item| item == ip) {
+        return (0, position);
+    }
+    match layered.device.status {
+        DeviceStatus::Ready => (1, index),
+        _ if layered.ssh_port_status == SshPortProbeStatus::Open => (2, index),
+        _ => (3, index),
+    }
+}
+
 fn split_tokens(text: &str) -> Vec<String> {
     let mut tokens: Vec<String> = Vec::new();
     for part in text.split([',', '，', ';', '；', '\n']) {
@@ -2237,6 +2271,47 @@ mod tests {
             vec!["root", "admin", "pi"]
         );
         assert!(split_tokens("  ,; ").is_empty());
+    }
+
+    #[test]
+    fn device_sort_key_prefers_connected_then_verified_then_ssh_ready() {
+        let make = |ip: &str, status: DeviceStatus, ssh: SshPortProbeStatus| LayeredScanDevice {
+            device: Device {
+                id: ip.into(),
+                name: ip.into(),
+                ip: ip.into(),
+                identity_kind: ssh_core::scanner::DeviceIdentityKind::Unknown,
+                device_type: ssh_core::scanner::DeviceType::Desktop,
+                status,
+            },
+            ssh_port_status: ssh,
+        };
+        let devices = vec![
+            make(
+                "192.168.1.10",
+                DeviceStatus::Denied,
+                SshPortProbeStatus::Open,
+            ),
+            make(
+                "192.168.1.11",
+                DeviceStatus::Untested,
+                SshPortProbeStatus::Closed,
+            ),
+            make(
+                "192.168.1.12",
+                DeviceStatus::Ready,
+                SshPortProbeStatus::Open,
+            ),
+            make(
+                "192.168.1.13",
+                DeviceStatus::Untested,
+                SshPortProbeStatus::Open,
+            ),
+        ];
+        let recent = vec![String::from("192.168.1.10")];
+        let mut order: Vec<usize> = (0..devices.len()).collect();
+        order.sort_by_key(|index| device_sort_key(&recent, *index, &devices[*index]));
+        assert_eq!(order, vec![0, 2, 3, 1]);
     }
 
     #[test]
