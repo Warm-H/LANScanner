@@ -2,7 +2,7 @@ use iced::Task;
 
 use crate::message::Message;
 
-use super::super::{ActiveModal, ShellApp};
+use super::super::{ActiveModal, AppPage, ShellApp};
 
 pub(super) fn handle_open_help_modal(app: &mut ShellApp) -> Task<Message> {
     app.close_overlays();
@@ -33,21 +33,43 @@ pub(super) fn handle_show_help_guide_rustdesk(app: &mut ShellApp) -> Task<Messag
 }
 
 pub(super) fn handle_open_cred_modal(app: &mut ShellApp) -> Task<Message> {
-    if app.is_verifying || app.is_connecting {
-        return Task::none();
-    }
-
-    app.close_overlays();
-    app.reset_credential_form();
-    app.active_modal = Some(ActiveModal::CredentialManagement);
-    Task::none()
+    handle_show_credentials_page(app)
 }
 
 pub(super) fn handle_close_cred_modal(app: &mut ShellApp) -> Task<Message> {
-    if matches!(app.active_modal, Some(ActiveModal::CredentialManagement)) {
-        app.active_modal = None;
-    }
     app.reset_credential_form();
+    Task::none()
+}
+
+pub(super) fn handle_show_scan_page(app: &mut ShellApp) -> Task<Message> {
+    app.close_overlays();
+    app.active_modal = None;
+    if app.active_page == AppPage::Credentials {
+        app.reset_credential_form();
+    }
+    app.active_page = AppPage::Scan;
+    Task::none()
+}
+
+pub(super) fn handle_show_history_page(app: &mut ShellApp) -> Task<Message> {
+    if app.is_scanning || app.is_verifying || app.is_connecting {
+        return Task::none();
+    }
+    app.close_overlays();
+    app.active_modal = None;
+    app.reset_credential_form();
+    app.active_page = AppPage::History;
+    Task::none()
+}
+
+pub(super) fn handle_show_credentials_page(app: &mut ShellApp) -> Task<Message> {
+    if app.is_verifying || app.is_connecting {
+        return Task::none();
+    }
+    app.close_overlays();
+    app.active_modal = None;
+    app.reset_credential_form();
+    app.active_page = AppPage::Credentials;
     Task::none()
 }
 

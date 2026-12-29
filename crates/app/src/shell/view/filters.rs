@@ -5,6 +5,7 @@ use ui::theme::{self, AppLanguage, colors, fonts};
 use crate::message::Message;
 
 use super::super::{ScanResultFilter, ShellApp};
+use super::style::{accent, accent_soft, is_dark, surface, surface_soft, text_muted, text_strong};
 
 pub(super) fn scan_result_filter_controls(app: &ShellApp) -> Element<'_, Message> {
     if !app.has_scanned {
@@ -46,19 +47,14 @@ pub(super) fn scan_result_filter_controls(app: &ShellApp) -> Element<'_, Message
         .spacing(2)
         .align_y(Alignment::Center),
     )
-    .padding(2)
+    .padding(3)
     .style(|theme: &Theme| {
-        let dark = is_dark(theme);
         container::Style::default()
-            .background(if dark {
-                colors::rgb(0x18, 0x21, 0x33)
-            } else {
-                colors::rgb(0xEC, 0xEF, 0xF3)
-            })
+            .background(surface_soft(theme))
             .border(iced::Border {
                 color: iced::Color::TRANSPARENT,
                 width: 0.0,
-                radius: border::radius(10),
+                radius: border::radius(12),
             })
     })
     .into()
@@ -76,29 +72,20 @@ fn filter_button<'a>(label: &'static str, is_active: bool, message: Message) -> 
             .wrapping(iced::widget::text::Wrapping::None)
             .style(move |theme: &Theme| {
                 if is_active {
-                    theme::text_primary(theme)
+                    theme::solid_text(accent(theme))
                 } else {
-                    theme::text_muted(theme)
+                    theme::solid_text(text_muted(theme))
                 }
             }),
     )
-    .padding([5, 11])
+    .padding([6, 12])
     .style(move |theme: &Theme, status| {
         let dark = is_dark(theme);
-        let palette = colors::palette(theme);
         let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
         let background = if is_active {
-            if dark {
-                colors::rgb(0x2A, 0x36, 0x4D)
-            } else {
-                colors::rgb(0xFF, 0xFF, 0xFF)
-            }
+            surface(theme)
         } else if hovered {
-            if dark {
-                colors::rgba(0xFF, 0xFF, 0xFF, 0.06)
-            } else {
-                colors::rgba(0x0F, 0x17, 0x2A, 0.04)
-            }
+            accent_soft(theme)
         } else {
             iced::Color::TRANSPARENT
         };
@@ -106,20 +93,20 @@ fn filter_button<'a>(label: &'static str, is_active: bool, message: Message) -> 
             snap: false,
             background: Some(iced::Background::Color(background)),
             text_color: if is_active {
-                palette.text
+                accent(theme)
             } else {
-                palette.muted_text
+                text_muted(theme)
             },
             border: iced::Border {
                 color: iced::Color::TRANSPARENT,
                 width: 0.0,
-                radius: border::radius(8),
+                radius: border::radius(9),
             },
             shadow: if is_active && !dark {
                 iced::Shadow {
-                    color: colors::rgba(0x0F, 0x17, 0x2A, 0.10),
+                    color: colors::rgba(0x2B, 0x1F, 0x6B, 0.12),
                     offset: iced::Vector::new(0.0, 1.0),
-                    blur_radius: 2.0,
+                    blur_radius: 3.0,
                 }
             } else {
                 iced::Shadow::default()
@@ -130,13 +117,14 @@ fn filter_button<'a>(label: &'static str, is_active: bool, message: Message) -> 
     .into()
 }
 
-fn is_dark(theme: &Theme) -> bool {
-    colors::palette(theme).card == colors::DARK.card
-}
-
 fn localized(language: AppLanguage, chinese: &'static str, english: &'static str) -> &'static str {
     match language {
         AppLanguage::Chinese => chinese,
         AppLanguage::English => english,
     }
+}
+
+#[allow(dead_code)]
+fn _keep() {
+    let _ = text_strong as fn(&Theme) -> iced::Color;
 }

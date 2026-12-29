@@ -335,15 +335,15 @@ pub fn dropdown_trigger(theme: &Theme, status: button::Status, is_open: bool) ->
     let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
     let (background, border_color) = if is_dark {
         let bg = if is_open || hovered {
-            rgba(0x14, 0x1C, 0x2C, 1.0)
+            rgba(0x2A, 0x27, 0x40, 1.0)
         } else {
-            rgba(0x0D, 0x13, 0x20, 1.0)
+            rgba(0x20, 0x1E, 0x31, 1.0)
         };
-        (bg, rgba(0xFF, 0xFF, 0xFF, 0.14))
+        (bg, rgba(0x8B, 0x7C, 0xF6, if is_open { 0.55 } else { 0.0 }))
     } else if is_open || hovered {
-        (rgba(0xF8, 0xFA, 0xFC, 1.0), rgba(0xCF, 0xD8, 0xE3, 1.0))
+        (rgba(0xEC, 0xE8, 0xFB, 1.0), rgba(0x6C, 0x5C, 0xE7, 0.45))
     } else {
-        (rgba(0xFF, 0xFF, 0xFF, 1.0), rgba(0xDF, 0xE4, 0xEB, 1.0))
+        (rgba(0xF3, 0xF1, 0xFA, 1.0), iced::Color::TRANSPARENT)
     };
 
     button::Style {
@@ -352,12 +352,12 @@ pub fn dropdown_trigger(theme: &Theme, status: button::Status, is_open: bool) ->
         text_color: if is_dark {
             palette.text
         } else {
-            colors::rgb(0x0F, 0x17, 0x2A)
+            colors::rgb(0x1B, 0x18, 0x33)
         },
         border: Border {
             color: border_color,
             width: 1.0,
-            radius: border::radius(10),
+            radius: border::radius(12),
         },
         shadow: Shadow::default(),
     }

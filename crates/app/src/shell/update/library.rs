@@ -8,7 +8,7 @@ use crate::message::Message;
 use crate::workspace_data;
 
 use super::super::ShellApp;
-use super::super::state::{ActiveModal, Notice, NoticeTone};
+use super::super::state::{AppPage, Notice, NoticeTone};
 use super::scan as scan_update;
 
 pub(super) fn handle_open_history_modal(app: &mut ShellApp) -> Task<Message> {
@@ -16,14 +16,13 @@ pub(super) fn handle_open_history_modal(app: &mut ShellApp) -> Task<Message> {
         return Task::none();
     }
     app.close_overlays();
-    app.active_modal = Some(ActiveModal::ScanHistory);
+    app.active_modal = None;
+    app.reset_credential_form();
+    app.active_page = AppPage::History;
     Task::none()
 }
 
-pub(super) fn handle_close_history_modal(app: &mut ShellApp) -> Task<Message> {
-    if matches!(app.active_modal, Some(ActiveModal::ScanHistory)) {
-        app.active_modal = None;
-    }
+pub(super) fn handle_close_history_modal(_app: &mut ShellApp) -> Task<Message> {
     Task::none()
 }
 
@@ -66,6 +65,7 @@ pub(super) fn handle_view_history_entry(app: &mut ShellApp, entry_id: String) ->
     app.scan_subnet = Some(entry.subnet.clone());
     app.viewing_history = Some(entry);
     app.active_modal = None;
+    app.active_page = AppPage::Scan;
     scan_update::rebuild_visible_devices_from_online(app);
 
     Task::none()

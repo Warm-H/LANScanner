@@ -4,7 +4,7 @@ use ssh_core::credential::{self, store};
 use crate::message::Message;
 
 use super::super::ShellApp;
-use super::super::state::ActiveModal;
+use super::super::state::AppPage;
 
 pub(super) fn handle_open_cred_modal(app: &mut ShellApp) -> Task<Message> {
     if app.is_verifying || app.is_connecting {
@@ -13,7 +13,8 @@ pub(super) fn handle_open_cred_modal(app: &mut ShellApp) -> Task<Message> {
 
     app.close_overlays();
     app.reset_credential_form();
-    app.active_modal = Some(ActiveModal::CredentialManagement);
+    app.active_modal = None;
+    app.active_page = AppPage::Credentials;
     Task::none()
 }
 
@@ -101,9 +102,6 @@ pub(super) fn handle_set_vnc_password(app: &mut ShellApp, value: String) -> Task
 }
 
 pub(super) fn handle_close_cred_modal(app: &mut ShellApp) -> Task<Message> {
-    if matches!(app.active_modal, Some(ActiveModal::CredentialManagement)) {
-        app.active_modal = None;
-    }
     app.reset_credential_form();
     Task::none()
 }

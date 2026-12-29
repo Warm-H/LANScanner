@@ -1,22 +1,23 @@
-use iced::widget::{button, column, container, row, stack};
+use iced::widget::{button, column, container, stack};
 use iced::{Element, Fill, Padding, Theme};
 use ssh_core::credential::Credential;
 use ssh_core::network::{InterfaceType, NetworkInterface};
 use ui::theme::icons::{self, Glyph};
 use ui::theme::{AppLanguage, colors};
+use ui::titlebar::TitlebarTab;
 use ui::widgets::dropdown::{self, DropdownEntry};
 
 use crate::message::Message;
-use crate::workspace_data;
 
-use super::super::{ActiveModal, ShellApp};
+use super::super::{ActiveModal, AppPage, ShellApp};
 use super::dropdown_metrics::{
     CONTENT_BOTTOM_PADDING, CONTENT_SIDE_PADDING, CONTENT_TOP_PADDING,
     credential_dropdown_left, credential_dropdown_top, credential_dropdown_width,
     scan_dropdown_left, scan_dropdown_top, scan_dropdown_width,
 };
 use super::resize_overlay::window_resize_overlay;
-use super::{dashboard, sidebar};
+use super::style::{canvas, canvas_dark, is_dark};
+use super::{credentials_page, dashboard, history_page};
 
 pub(super) fn view(app: &ShellApp) -> Element<'_, Message> {
     let is_rounded = platform::window::uses_transparent_surface() && !app.is_window_maximized;
@@ -27,13 +28,22 @@ pub(super) fn view(app: &ShellApp) -> Element<'_, Message> {
     };
 
     let (status_label, status_busy) = titlebar_status(app);
+    let active_tab = match app.active_page {
+        AppPage::Scan => TitlebarTab::Scan,
+        AppPage::History => TitlebarTab::History,
+        AppPage::Credentials => TitlebarTab::Credentials,
+    };
     let header = if platform::window::uses_custom_titlebar() {
         ui::titlebar::view(
             app.theme_mode,
             app.app_language,
             app.is_window_maximized,
+            active_tab,
             status_label,
             status_busy,
+            Message::ShowScanPage,
+            Message::ShowHistoryPage,
+            Message::ShowCredentialsPage,
             Message::ToggleTheme,
             Message::ToggleLanguage,
             Message::WindowAction,
@@ -43,8 +53,12 @@ pub(super) fn view(app: &ShellApp) -> Element<'_, Message> {
         ui::titlebar::macos_overlay_view(
             app.theme_mode,
             app.app_language,
+            active_tab,
             status_label,
             status_busy,
+            Message::ShowScanPage,
+            Message::ShowHistoryPage,
+            Message::ShowCredentialsPage,
             Message::ToggleTheme,
             Message::ToggleLanguage,
             Message::WindowAction,
@@ -92,7 +106,7 @@ pub(super) fn view(app: &ShellApp) -> Element<'_, Message> {
                         ),
                         subtitle: None,
                     },
-                    show_trigger_icon: false,
+                    show_trigger_icon: true,
                     show_option_icon: false,
                     footer_action: None,
                     state: dropdown::DropdownState {
@@ -110,7 +124,13 @@ pub(super) fn view(app: &ShellApp) -> Element<'_, Message> {
                 },
                 |network_dropdown| {
                     let credential_affordance = credential_dropdown_affordance(app);
-                    let body = dashboard::body(app, network_dropdown, credential_affordance);
+                    let body = match app.active_page {
+                        AppPage::Scan => {
+                            dashboard::body(app, network_dropdown, credential_affordance)
+                        }
+                        AppPage::History => history_page::view(app),
+                        AppPage::Credentials => credentials_page::view(app),
+                    };
 
                     let content = container(body)
                         .width(Fill)
@@ -123,12 +143,8 @@ pub(super) fn view(app: &ShellApp) -> Element<'_, Message> {
                         })
                         .style(content_background);
 
-                    let main = row![sidebar::view(app), content]
-                        .width(Fill)
-                        .height(Fill);
-
                     let shell: Element<'_, Message> =
-                        container(column![header, main].height(Fill).spacing(0))
+                        container(column![header, content].height(Fill).spacing(0))
                             .width(Fill)
                             .height(Fill)
                             .clip(true)
@@ -162,35 +178,6 @@ pub(super) fn view(app: &ShellApp) -> Element<'_, Message> {
                             Message::CloseHelpModal,
                             536.0,
                         ),
-                        Some(ActiveModal::CredentialManagement) => ui::widgets::modal::overlay(
-                            shell,
-                            ui::modals::cred_mgmt::view(
-                                ui::modals::cred_mgmt::CredentialManagementProps {
-                                    language: app.app_language,
-                                    credentials: &app.credentials,
-                                    editing_username: app.editing_credential_username.as_deref(),
-                                    username: &app.new_credential_username,
-                                    password: &app.new_credential_password,
-                                    on_username_input: Message::SetNewCredentialUsername,
-                                    on_password_input: Message::SetNewCredentialPassword,
-                                    on_edit: Message::StartEditCredential,
-                                    on_cancel_edit: app
-                                        .editing_credential_username
-                                        .as_ref()
-                                        .map(|_| Message::CancelEditCredential),
-                                    on_save: app.save_credential_message(),
-                                    on_remove: Message::RemoveCredential,
-                                    on_close: Message::CloseCredModal,
-                                    vnc_enabled: app.vnc_enabled,
-                                    vnc_password: &app.vnc_password,
-                                    on_toggle_vnc: (!app.is_verifying && !app.is_connecting)
-                                        .then_some(Message::ToggleVnc),
-                                    on_vnc_password_input: Message::SetVncPassword,
-                                },
-                            ),
-                            Message::CloseCredModal,
-                            420.0,
-                        ),
                         Some(ActiveModal::DockerSelect(state)) => ui::widgets::modal::overlay(
                             shell,
                             ui::modals::docker_select::view(
@@ -209,44 +196,6 @@ pub(super) fn view(app: &ShellApp) -> Element<'_, Message> {
                             Message::CloseDockerModal,
                             560.0,
                         ),
-                        Some(ActiveModal::ScanHistory) => {
-                            let rows = app
-                                .history
-                                .iter()
-                                .map(|entry| ui::modals::history::HistoryEntryRow {
-                                    id: entry.id.clone(),
-                                    time_text: workspace_data::format_time_full(entry.scanned_at),
-                                    network_text: entry.network_name.clone(),
-                                    subnet_text: entry.subnet.clone(),
-                                    device_count: entry.devices.len(),
-                                    ssh_open_count: entry.ssh_open_count(),
-                                    verified_count: entry.verified_count(),
-                                    is_current: app.current_history_entry_id.as_deref()
-                                        == Some(entry.id.as_str()),
-                                    is_viewing: app
-                                        .viewing_history
-                                        .as_ref()
-                                        .is_some_and(|viewing| viewing.id == entry.id),
-                                })
-                                .collect::<Vec<_>>();
-
-                            ui::widgets::modal::overlay(
-                                shell,
-                                ui::modals::history::view(ui::modals::history::HistoryModalProps {
-                                    language: app.app_language,
-                                    entries: &rows,
-                                    on_view: Message::ViewHistoryEntry,
-                                    on_delete: Message::DeleteHistoryEntry,
-                                    on_close: Message::CloseHistoryModal,
-                                    on_exit_view: app
-                                        .viewing_history
-                                        .as_ref()
-                                        .map(|_| Message::ExitHistoryView),
-                                }),
-                                Message::CloseHistoryModal,
-                                580.0,
-                            )
-                        }
                         Some(ActiveModal::DeviceDetail) => match device_detail_overlay(app) {
                             Some(detail) => ui::widgets::modal::overlay(
                                 shell,
@@ -280,11 +229,10 @@ fn titlebar_status(app: &ShellApp) -> (&'static str, bool) {
 }
 
 fn content_background(theme: &Theme) -> container::Style {
-    let dark = colors::palette(theme).card == colors::DARK.card;
-    container::Style::default().background(if dark {
-        colors::rgb(0x0B, 0x0F, 0x17)
+    container::Style::default().background(if is_dark(theme) {
+        canvas_dark()
     } else {
-        colors::rgb(0xF4, 0xF5, 0xF7)
+        canvas()
     })
 }
 
@@ -360,9 +308,9 @@ fn credential_dropdown_affordance(app: &ShellApp) -> Element<'_, Message> {
         Glyph::ChevronDown
     };
     let tone = if is_disabled {
-        colors::rgba(0x9C, 0xA3, 0xAF, 0.55)
+        colors::rgba(0x8E, 0x89, 0xAA, 0.50)
     } else {
-        colors::rgb(0x8A, 0x93, 0xA1)
+        colors::rgb(0x8E, 0x89, 0xAA)
     };
 
     let content = icons::centered(chevron, 30.0, 14.0, tone);
@@ -372,12 +320,12 @@ fn credential_dropdown_affordance(app: &ShellApp) -> Element<'_, Message> {
         .padding(0)
         .style(move |theme: &Theme, status| {
             let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            let dark = colors::palette(theme).card == colors::DARK.card;
+            let dark = is_dark(theme);
             button::Style {
                 snap: false,
                 background: Some(iced::Background::Color(
                     if hovered && !is_disabled {
-                        colors::rgba(0x3B, 0x82, 0xF6, if dark { 0.16 } else { 0.07 })
+                        colors::rgba(0x6C, 0x5C, 0xE7, if dark { 0.20 } else { 0.10 })
                     } else {
                         iced::Color::TRANSPARENT
                     },
@@ -429,7 +377,7 @@ fn describe_network(
 
     DropdownEntry {
         glyph,
-        title: format!("{} · {}", network.name, network.ip_range),
+        title: network.name.clone(),
         details,
     }
 }

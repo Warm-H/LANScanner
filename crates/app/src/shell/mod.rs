@@ -341,6 +341,24 @@ pub(crate) mod update {
             super::modal_impl::handle_close_cred_modal(app)
         }
 
+        pub(in super::super) fn handle_show_scan_page(
+            app: &mut super::super::ShellApp,
+        ) -> iced::Task<crate::message::Message> {
+            super::modal_impl::handle_show_scan_page(app)
+        }
+
+        pub(in super::super) fn handle_show_history_page(
+            app: &mut super::super::ShellApp,
+        ) -> iced::Task<crate::message::Message> {
+            super::modal_impl::handle_show_history_page(app)
+        }
+
+        pub(in super::super) fn handle_show_credentials_page(
+            app: &mut super::super::ShellApp,
+        ) -> iced::Task<crate::message::Message> {
+            super::modal_impl::handle_show_credentials_page(app)
+        }
+
         pub(in super::super) fn handle_select_container(
             app: &mut super::super::ShellApp,
             container_id: String,
@@ -717,14 +735,16 @@ pub(crate) mod update {
     }
 }
 pub(crate) mod view {
+    pub(super) mod credentials_page;
     pub(super) mod dashboard;
     pub(super) mod dropdown_metrics;
     pub(super) mod filters;
     pub(super) mod header_status;
+    pub(super) mod history_page;
     #[path = "layout.rs"]
     mod layout_impl;
     pub(super) mod resize_overlay;
-    pub(super) mod sidebar;
+    pub(super) mod style;
     pub(super) mod toolbar;
 
     pub(super) fn view(app: &super::ShellApp) -> iced::Element<'_, crate::message::Message> {
@@ -779,6 +799,9 @@ impl ShellApp {
             Message::OpenCredModal => update::modal::handle_open_cred_modal(self),
             Message::OpenHistoryModal => update::library::handle_open_history_modal(self),
             Message::CloseHistoryModal => update::library::handle_close_history_modal(self),
+            Message::ShowScanPage => update::modal::handle_show_scan_page(self),
+            Message::ShowHistoryPage => update::modal::handle_show_history_page(self),
+            Message::ShowCredentialsPage => update::modal::handle_show_credentials_page(self),
             Message::ViewHistoryEntry(entry_id) => {
                 update::library::handle_view_history_entry(self, entry_id)
             }

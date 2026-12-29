@@ -41,10 +41,16 @@ pub(super) struct RunLogEntry {
 
 pub(super) enum ActiveModal {
     HelpGuide,
-    CredentialManagement,
     DockerSelect(DockerModalState),
-    ScanHistory,
     DeviceDetail,
+}
+
+/// Top-level pages reachable from the header navigation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppPage {
+    Scan,
+    History,
+    Credentials,
 }
 
 /// Snapshot of the live results that is temporarily replaced while the user
@@ -321,6 +327,7 @@ pub struct ShellApp {
     pub(super) vnc_enabled: bool,
     pub(super) vnc_user: String,
     pub(super) vnc_password: String,
+    pub(super) active_page: AppPage,
     pub(super) active_modal: Option<ActiveModal>,
     pub(super) help_modal_show_rustdesk: bool,
     pub(super) editing_credential_username: Option<String>,

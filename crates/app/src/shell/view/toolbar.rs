@@ -9,18 +9,12 @@ use crate::message::Message;
 use crate::workspace_data;
 
 use super::super::ShellApp;
+use super::style::{
+    ACCENT, ACCENT_DEEP, accent, accent_soft, is_dark, muted_icon, surface_soft, text_muted,
+};
 
-const TOOLBAR_HEIGHT: f32 = 34.0;
-const SEARCH_WIDTH: f32 = 150.0;
-
-/// Foreground tone for the history banner, readable on both light and dark surfaces.
-fn banner_foreground(theme: &Theme) -> iced::Color {
-    if colors::palette(theme).card == colors::DARK.card {
-        colors::rgb(0xBF, 0xDB, 0xFE)
-    } else {
-        colors::rgb(0x1D, 0x4E, 0x89)
-    }
-}
+const TOOLBAR_HEIGHT: f32 = 36.0;
+const SEARCH_WIDTH: f32 = 160.0;
 
 pub(super) fn search_box<'a>(app: &'a ShellApp) -> Element<'a, Message> {
     let placeholder = localized(app.app_language, "搜索设备…", "Search devices");
@@ -33,37 +27,32 @@ pub(super) fn search_box<'a>(app: &'a ShellApp) -> Element<'a, Message> {
         .width(Fill);
 
     let clear: Option<Element<'a, Message>> = (!app.search_query.is_empty()).then(|| {
-        button(icons::centered(
-            Glyph::Close,
-            14.0,
-            9.0,
-            colors::rgb(0x9C, 0xA3, 0xAF),
-        ))
-        .padding(2)
-        .style(|_theme: &Theme, status| {
-            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            button::Style {
-                snap: false,
-                background: Some(iced::Background::Color(if hovered {
-                    colors::rgba(0x9C, 0xA3, 0xAF, 0.18)
-                } else {
-                    iced::Color::TRANSPARENT
-                })),
-                text_color: colors::rgb(0x9C, 0xA3, 0xAF),
-                border: iced::Border {
-                    color: iced::Color::TRANSPARENT,
-                    width: 0.0,
-                    radius: border::radius(999),
-                },
-                shadow: iced::Shadow::default(),
-            }
-        })
-        .on_press(Message::ClearSearch)
-        .into()
+        button(icons::centered(Glyph::Close, 14.0, 9.0, muted_icon()))
+            .padding(2)
+            .style(|theme: &Theme, status| {
+                let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+                button::Style {
+                    snap: false,
+                    background: Some(iced::Background::Color(if hovered {
+                        accent_soft(theme)
+                    } else {
+                        iced::Color::TRANSPARENT
+                    })),
+                    text_color: muted_icon(),
+                    border: iced::Border {
+                        color: iced::Color::TRANSPARENT,
+                        width: 0.0,
+                        radius: border::radius(999),
+                    },
+                    shadow: iced::Shadow::default(),
+                }
+            })
+            .on_press(Message::ClearSearch)
+            .into()
     });
 
     let mut content = row![
-        icons::centered(Glyph::Search, 14.0, 12.0, colors::rgb(0x9C, 0xA3, 0xAF)),
+        icons::centered(Glyph::Search, 14.0, 12.0, muted_icon()),
         input,
     ]
     .spacing(4)
@@ -76,31 +65,21 @@ pub(super) fn search_box<'a>(app: &'a ShellApp) -> Element<'a, Message> {
     container(content)
         .width(Length::Fixed(SEARCH_WIDTH))
         .height(Length::Fixed(TOOLBAR_HEIGHT))
-        .padding([0, 9])
+        .padding([0, 10])
         .align_y(iced::alignment::Vertical::Center)
         .style(|theme: &Theme| {
-            let dark = is_dark(theme);
             container::Style::default()
-                .background(if dark {
-                    colors::rgb(0x0D, 0x13, 0x20)
-                } else {
-                    colors::rgb(0xFF, 0xFF, 0xFF)
-                })
+                .background(surface_soft(theme))
                 .border(iced::Border {
-                    color: if dark {
-                        colors::rgba(0xFF, 0xFF, 0xFF, 0.10)
-                    } else {
-                        colors::rgb(0xDF, 0xE4, 0xEB)
-                    },
-                    width: 1.0,
-                    radius: border::radius(10),
+                    color: iced::Color::TRANSPARENT,
+                    width: 0.0,
+                    radius: border::radius(12),
                 })
         })
         .into()
 }
 
 fn search_input_style(theme: &Theme, _status: text_input::Status) -> text_input::Style {
-    let palette = colors::palette(theme);
     text_input::Style {
         background: iced::Background::Color(iced::Color::TRANSPARENT),
         border: iced::Border {
@@ -108,25 +87,42 @@ fn search_input_style(theme: &Theme, _status: text_input::Status) -> text_input:
             width: 0.0,
             radius: border::radius(0),
         },
-        icon: palette.muted_text,
-        placeholder: colors::rgb(0x9C, 0xA3, 0xAF),
-        value: palette.text,
-        selection: colors::rgba(0x3B, 0x82, 0xF6, 0.16),
+        icon: muted_icon(),
+        placeholder: colors::rgba(0x8E, 0x89, 0xAA, 0.85),
+        value: if is_dark(theme) {
+            colors::rgb(0xEF, 0xED, 0xF9)
+        } else {
+            colors::rgb(0x1B, 0x18, 0x33)
+        },
+        selection: colors::rgba(0x6C, 0x5C, 0xE7, 0.20),
     }
 }
 
 pub(super) fn export_button<'a>(app: &'a ShellApp) -> Element<'a, Message> {
     let label = localized(app.app_language, "导出结果", "Export Results");
-    let tone = if is_dark(&app.theme()) {
-        colors::palette(&app.theme()).text
-    } else {
-        colors::rgb(0x4B, 0x55, 0x63)
-    };
-    let button: Element<'a, Message> = button(icons::centered(Glyph::Download, 16.0, 14.0, tone))
+    let tone = accent(&app.theme());
+    let button: Element<'a, Message> = button(icons::centered(Glyph::Download, TOOLBAR_HEIGHT, 14.0, tone))
         .width(Length::Fixed(TOOLBAR_HEIGHT))
         .height(Length::Fixed(TOOLBAR_HEIGHT))
         .padding(0)
-        .style(toolbar_icon_button_style)
+        .style(|theme: &Theme, status| {
+            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            button::Style {
+                snap: false,
+                background: Some(iced::Background::Color(if hovered {
+                    accent_soft(theme)
+                } else {
+                    surface_soft(theme)
+                })),
+                text_color: accent(theme),
+                border: iced::Border {
+                    color: iced::Color::TRANSPARENT,
+                    width: 0.0,
+                    radius: border::radius(12),
+                },
+                shadow: iced::Shadow::default(),
+            }
+        })
         .on_press(Message::ExportResults)
         .into();
 
@@ -136,7 +132,7 @@ pub(super) fn export_button<'a>(app: &'a ShellApp) -> Element<'a, Message> {
             text(label)
                 .size(11)
                 .font(fonts::body())
-                .style(|_| theme::solid_text(colors::rgb(0xF9, 0xFA, 0xFB))),
+                .style(|_| theme::solid_text(colors::rgb(0xF8, 0xFA, 0xFC))),
         )
         .padding([5, 9])
         .style(|_| {
@@ -152,40 +148,6 @@ pub(super) fn export_button<'a>(app: &'a ShellApp) -> Element<'a, Message> {
     )
     .gap(6)
     .into()
-}
-
-fn toolbar_icon_button_style(theme: &Theme, status: button::Status) -> button::Style {
-    let dark = is_dark(theme);
-    let palette = colors::palette(theme);
-    let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-    let background = if hovered {
-        if dark {
-            colors::rgba(0xFF, 0xFF, 0xFF, 0.08)
-        } else {
-            colors::rgba(0x3B, 0x82, 0xF6, 0.07)
-        }
-    } else if dark {
-        palette.input
-    } else {
-        colors::rgb(0xFF, 0xFF, 0xFF)
-    };
-    button::Style {
-        snap: false,
-        background: Some(iced::Background::Color(background)),
-        text_color: palette.text,
-        border: iced::Border {
-            color: if dark {
-                palette.border
-            } else if hovered {
-                colors::rgba(0x3B, 0x82, 0xF6, 0.32)
-            } else {
-                colors::rgb(0xE8, 0xE8, 0xE8)
-            },
-            width: 1.0,
-            radius: border::radius(10),
-        },
-        shadow: iced::Shadow::default(),
-    }
 }
 
 /// Banner shown while the result panel displays a historical snapshot.
@@ -210,52 +172,46 @@ pub(super) fn history_banner<'a>(app: &'a ShellApp) -> Option<Element<'a, Messag
             entry.devices.len()
         ),
     };
-    let button_label = localized(
-        app.app_language,
-        "返回实时结果",
-        "Back To Live Results",
-    );
+    let button_label = localized(app.app_language, "返回实时结果", "Back to live results");
 
     Some(
         container(
             row![
-                icons::themed_centered(Glyph::History, 16.0, 13.0, banner_foreground),
+                icons::themed_centered(Glyph::History, 16.0, 13.0, accent),
                 text(title)
                     .size(12)
                     .width(Fill)
                     .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
-                    .style(|theme: &Theme| theme::solid_text(banner_foreground(theme))),
+                    .style(move |theme: &Theme| theme::solid_text(accent(theme))),
                 button(
                     row![
-                        icons::themed_centered(Glyph::ArrowLeft, 14.0, 11.0, banner_foreground),
+                        icons::themed_centered(Glyph::ArrowLeft, 14.0, 11.0, accent),
                         text(button_label)
                             .font(fonts::semibold())
                             .size(11)
-                            .style(|theme: &Theme| theme::solid_text(banner_foreground(theme))),
+                            .style(move |theme: &Theme| theme::solid_text(accent(theme))),
                     ]
                     .spacing(4)
                     .align_y(Alignment::Center),
                 )
-                .padding([5, 10])
+                .padding([6, 11])
                 .style(|theme: &Theme, status| {
-                    let is_dark = colors::palette(theme).card == colors::DARK.card;
                     let hovered = matches!(
                         status,
                         button::Status::Hovered | button::Status::Pressed
                     );
-                    let background = if hovered {
-                        colors::rgba(0x3B, 0x82, 0xF6, if is_dark { 0.32 } else { 0.20 })
-                    } else {
-                        colors::rgba(0x3B, 0x82, 0xF6, if is_dark { 0.22 } else { 0.12 })
-                    };
                     button::Style {
                         snap: false,
-                        background: Some(iced::Background::Color(background)),
-                        text_color: banner_foreground(theme),
+                        background: Some(iced::Background::Color(if hovered {
+                            colors::rgba(0x6C, 0x5C, 0xE7, 0.20)
+                        } else {
+                            colors::rgba(0x6C, 0x5C, 0xE7, 0.12)
+                        })),
+                        text_color: accent(theme),
                         border: iced::Border {
-                            color: colors::rgba(0x3B, 0x82, 0xF6, 0.30),
-                            width: 1.0,
-                            radius: border::radius(999),
+                            color: iced::Color::TRANSPARENT,
+                            width: 0.0,
+                            radius: border::radius(10),
                         },
                         shadow: iced::Shadow::default(),
                     }
@@ -266,19 +222,14 @@ pub(super) fn history_banner<'a>(app: &'a ShellApp) -> Option<Element<'a, Messag
             .align_y(Alignment::Center),
         )
         .width(Fill)
-        .padding([8, 12])
+        .padding([9, 14])
         .style(|theme: &Theme| {
-            let is_dark = colors::palette(theme).card == colors::DARK.card;
             container::Style::default()
-                .background(if is_dark {
-                    colors::rgba(0x3B, 0x82, 0xF6, 0.16)
-                } else {
-                    colors::rgb(0xEF, 0xF6, 0xFF)
-                })
+                .background(accent_soft(theme))
                 .border(iced::Border {
-                    color: colors::rgba(0x3B, 0x82, 0xF6, 0.30),
+                    color: colors::rgba(0x6C, 0x5C, 0xE7, 0.22),
                     width: 1.0,
-                    radius: border::radius(12),
+                    radius: border::radius(14),
                 })
         })
         .into(),
@@ -296,6 +247,7 @@ pub(super) fn localized(
     }
 }
 
-fn is_dark(theme: &Theme) -> bool {
-    colors::palette(theme).card == colors::DARK.card
+#[allow(dead_code)]
+fn _keep() {
+    let _ = (ACCENT, ACCENT_DEEP, text_muted as fn(&Theme) -> iced::Color);
 }

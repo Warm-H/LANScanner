@@ -54,10 +54,10 @@ where
             let is_dark = palette.card == colors::DARK.card;
             let background = if is_on {
                 match status {
-                    button::Status::Pressed => colors::rgb(0x2D, 0x74, 0xF0),
-                    button::Status::Hovered => colors::rgb(0x5B, 0x93, 0xF8),
-                    button::Status::Disabled => colors::rgba(0x5A, 0x8F, 0xF5, 0.40),
-                    _ => colors::rgb(0x4A, 0x85, 0xF6),
+                    button::Status::Pressed => colors::rgb(0x5A, 0x49, 0xD6),
+                    button::Status::Hovered => colors::rgb(0x7C, 0x6B, 0xF0),
+                    button::Status::Disabled => colors::rgba(0x6C, 0x5C, 0xE7, 0.40),
+                    _ => colors::rgb(0x6C, 0x5C, 0xE7),
                 }
             } else {
                 let base = if is_dark {
@@ -85,10 +85,10 @@ where
             };
             let border_color = if is_on {
                 match status {
-                    button::Status::Pressed => colors::rgb(0x2B, 0x6C, 0xF0),
-                    button::Status::Hovered => colors::rgb(0x4A, 0x85, 0xF6),
+                    button::Status::Pressed => colors::rgb(0x4A, 0x3C, 0xC0),
+                    button::Status::Hovered => colors::rgb(0x6C, 0x5C, 0xE7),
                     button::Status::Disabled => colors::rgba(0x5A, 0x8F, 0xF5, 0.22),
-                    _ => colors::rgb(0x4A, 0x85, 0xF6),
+                    _ => colors::rgb(0x6C, 0x5C, 0xE7),
                 }
             } else {
                 match status {

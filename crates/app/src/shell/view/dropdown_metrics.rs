@@ -1,26 +1,25 @@
 use ui::widgets::dropdown::MENU_GAP;
 
-pub(super) const SIDEBAR_WIDTH: f32 = 57.0;
-pub(super) const TITLEBAR_HEIGHT: f32 = 42.0;
-pub(super) const CONTENT_TOP_PADDING: f32 = 16.0;
-pub(super) const CONTENT_SIDE_PADDING: f32 = 20.0;
-pub(super) const CONTENT_BOTTOM_PADDING: f32 = 14.0;
-pub(super) const PAGE_HEADER_HEIGHT: f32 = 30.0;
-pub(super) const PAGE_HEADER_GAP: f32 = 12.0;
-pub(super) const SCAN_CARD_PADDING: f32 = 14.0;
+pub(super) const TITLEBAR_HEIGHT: f32 = 50.0;
+pub(super) const CONTENT_TOP_PADDING: f32 = 18.0;
+pub(super) const CONTENT_SIDE_PADDING: f32 = 24.0;
+pub(super) const CONTENT_BOTTOM_PADDING: f32 = 16.0;
+pub(super) const SCAN_CARD_PADDING: f32 = 18.0;
+pub(super) const HERO_WIDTH: f32 = 248.0;
+pub(super) const HERO_GAP: f32 = 20.0;
 pub(super) const FIELD_LABEL_HEIGHT: f32 = 14.0;
 pub(super) const FIELD_LABEL_GAP: f32 = 4.0;
-pub(super) const FIELD_HEIGHT: f32 = 38.0;
-pub(super) const CARD_ROW_SPACING: f32 = 10.0;
-pub(super) const NETWORK_MENU_WIDTH: f32 = 260.0;
-pub(super) const CREDENTIAL_MENU_WIDTH: f32 = 220.0;
+pub(super) const FIELD_HEIGHT: f32 = 40.0;
+pub(super) const FIELD_ROW_GAP: f32 = 10.0;
+const NETWORK_MENU_WIDTH: f32 = 260.0;
+const CREDENTIAL_MENU_WIDTH: f32 = 240.0;
 
-fn scan_card_left() -> f32 {
-    SIDEBAR_WIDTH + CONTENT_SIDE_PADDING + SCAN_CARD_PADDING
+fn form_left() -> f32 {
+    CONTENT_SIDE_PADDING + SCAN_CARD_PADDING + HERO_WIDTH + HERO_GAP
 }
 
 fn scan_card_top() -> f32 {
-    TITLEBAR_HEIGHT + CONTENT_TOP_PADDING + PAGE_HEADER_HEIGHT + PAGE_HEADER_GAP
+    TITLEBAR_HEIGHT + CONTENT_TOP_PADDING
 }
 
 fn field_row_height() -> f32 {
@@ -28,7 +27,7 @@ fn field_row_height() -> f32 {
 }
 
 pub(super) fn scan_dropdown_left() -> f32 {
-    scan_card_left()
+    form_left()
 }
 
 pub(super) fn scan_dropdown_top() -> f32 {
@@ -40,14 +39,14 @@ pub(super) fn scan_dropdown_width() -> f32 {
 }
 
 pub(super) fn credential_dropdown_left() -> f32 {
-    scan_card_left()
+    form_left()
 }
 
 pub(super) fn credential_dropdown_top() -> f32 {
     scan_card_top()
         + SCAN_CARD_PADDING
         + field_row_height()
-        + CARD_ROW_SPACING
+        + FIELD_ROW_GAP
         + field_row_height()
         + MENU_GAP
 }

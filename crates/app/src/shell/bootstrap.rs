@@ -10,7 +10,7 @@ use crate::message::Message;
 use crate::visual_check::VisualCheckConfig;
 use crate::workspace_data;
 
-use super::{ScanResultFilter, ShellApp};
+use super::{AppPage, ScanResultFilter, ShellApp};
 
 impl ShellApp {
     pub fn boot() -> (Self, Task<Message>) {
@@ -137,6 +137,7 @@ impl ShellApp {
             vnc_enabled: false,
             vnc_user: String::new(),
             vnc_password: String::new(),
+            active_page: AppPage::Scan,
             active_modal: None,
             help_modal_show_rustdesk: false,
             editing_credential_username: None,

@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.5.0] - 2026-12-29
+
+### Added
+
+- Top navigation with dedicated Scan, History and Credentials pages.
+- Full-page scan history with per-scan stats (devices / SSH / verified) and quick view/delete actions.
+- Full-page credential manager with saved credential list, inline password editing and RustDesk credential settings.
+
+### Changed
+
+- New visual language: soft lavender canvas, white surfaces, indigo-violet accent, filled inputs and a gradient scan control panel with live status.
+- Results are shown as two-column host cards with status chips, latency, notes and quick actions; run logs appear as a light activity feed.
+- Scan history and credential management are pages now instead of modal dialogs.
+
 ## [0.4.0] - 2026-12-26
 
 ### Added

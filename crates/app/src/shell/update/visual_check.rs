@@ -16,7 +16,7 @@ use crate::workspace_data::{self, HistoryDevice, ScanHistoryEntry};
 
 use super::super::state::{HostProbeInfo, RunLogTone};
 use super::super::{
-    ActiveModal, DockerModalState, Notice, NoticeTone, ScanResultFilter, ShellApp,
+    ActiveModal, AppPage, DockerModalState, Notice, NoticeTone, ScanResultFilter, ShellApp,
     VisualCheckRuntime, VisualCheckStage,
 };
 
@@ -329,6 +329,7 @@ fn apply_visual_scene_preset(app: &mut ShellApp, preset: VisualScenePreset) {
     });
     app.network_dropdown_open = false;
     app.user_dropdown_open = false;
+    app.active_page = AppPage::Scan;
     app.active_modal = match preset.modal {
         VisualModalPreset::None => {
             if app.selected_device_id.is_some() && preset.has_scanned && !preset.is_scanning {
@@ -343,7 +344,10 @@ fn apply_visual_scene_preset(app: &mut ShellApp, preset: VisualScenePreset) {
             app.help_modal_show_rustdesk = show_rustdesk_section;
             Some(ActiveModal::HelpGuide)
         }
-        VisualModalPreset::Credential => Some(ActiveModal::CredentialManagement),
+        VisualModalPreset::Credential => {
+            app.active_page = AppPage::Credentials;
+            None
+        }
         VisualModalPreset::Docker {
             containers,
             selected_container_id,
@@ -353,17 +357,24 @@ fn apply_visual_scene_preset(app: &mut ShellApp, preset: VisualScenePreset) {
                 .or_else(|| containers.first().map(|container| container.id.clone())),
             containers,
         })),
-        VisualModalPreset::History => Some(ActiveModal::ScanHistory),
+        VisualModalPreset::History => {
+            app.active_page = AppPage::History;
+            None
+        }
     };
     app.editing_credential_username = preset
         .editing_credential_username
         .filter(|username| credential::find_by_username(&app.credentials, username).is_some());
     app.new_credential_username = preset.new_credential_username;
     app.new_credential_password = preset.new_credential_password;
-    app.network_dropdown_open =
-        preset.network_dropdown_open && app.active_modal.is_none() && !app.networks.is_empty();
-    app.user_dropdown_open =
-        preset.user_dropdown_open && app.active_modal.is_none() && !app.credentials.is_empty();
+    app.network_dropdown_open = preset.network_dropdown_open
+        && app.active_page == AppPage::Scan
+        && app.active_modal.is_none()
+        && !app.networks.is_empty();
+    app.user_dropdown_open = preset.user_dropdown_open
+        && app.active_page == AppPage::Scan
+        && app.active_modal.is_none()
+        && !app.credentials.is_empty();
     app.spinner_phase = 0;
 }
 

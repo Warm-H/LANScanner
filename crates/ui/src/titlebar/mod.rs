@@ -1,3 +1,3 @@
 mod view;
 
-pub use view::{macos_overlay_view, view};
+pub use view::{TitlebarTab, macos_overlay_view, view};

@@ -13,30 +13,37 @@ use crate::message::Message;
 
 use super::super::ShellApp;
 use super::header_status::result_header_status;
+use super::style::{
+    self, ACCENT, ACCENT_DEEP, ACCENT_LIGHT, DANGER, SUCCESS, WARNING, accent, accent_soft,
+    card_style, field_box_style, hairline, is_dark, muted_icon, surface_soft, text_muted,
+    text_strong,
+};
 use super::toolbar;
 
-const CARD_RADIUS: f32 = 14.0;
-const SCAN_CARD_PADDING: f32 = 14.0;
+const SCAN_CARD_PADDING: f32 = 18.0;
+const HERO_WIDTH: f32 = 248.0;
+const HERO_GAP: f32 = 20.0;
 const FIELD_LABEL_HEIGHT: f32 = 14.0;
 const FIELD_LABEL_GAP: f32 = 4.0;
-const FIELD_HEIGHT: f32 = 38.0;
-const SCAN_ROW_GAP: f32 = 10.0;
-const ADAPTER_FIELD_WIDTH: f32 = 200.0;
-const PORTS_FIELD_WIDTH: f32 = 100.0;
+const FIELD_HEIGHT: f32 = 40.0;
+const FIELD_ROW_GAP: f32 = 10.0;
+const ADAPTER_FIELD_WIDTH: f32 = 190.0;
+const PORTS_FIELD_WIDTH: f32 = 96.0;
 const WORKERS_WIDTH: f32 = 150.0;
-const VERIFY_BUTTON_WIDTH: f32 = 92.0;
-const START_BUTTON_WIDTH: f32 = 132.0;
-const PAGE_HEADER_HEIGHT: f32 = 30.0;
-const METRICS_HEIGHT: f32 = 62.0;
-const ROW_HEIGHT: f32 = 62.0;
-const ROW_LATENCY_WIDTH: f32 = 54.0;
-const ROW_STATUS_WIDTH: f32 = 92.0;
-const ROW_ACTIONS_WIDTH: f32 = 88.0;
-const LOG_CONSOLE_HEIGHT: f32 = 98.0;
+const FORM_ROW_HEIGHT: f32 = FIELD_LABEL_HEIGHT + FIELD_LABEL_GAP + FIELD_HEIGHT;
+const HERO_HEIGHT: f32 = FORM_ROW_HEIGHT * 2.0 + FIELD_ROW_GAP;
+const LOG_PANEL_HEIGHT: f32 = 96.0;
 const LOG_TIME_WIDTH: f32 = 58.0;
 
-const EMERALD: iced::Color = colors::rgb(0x10, 0xB9, 0x81);
-const EMERALD_LIGHT: iced::Color = colors::rgb(0x34, 0xD3, 0x99);
+const DEVICE_CARD_RADIUS: f32 = 16.0;
+const DEVICE_ICON_BOX: f32 = 34.0;
+const DEVICE_TOP_ROW: f32 = 34.0;
+const DEVICE_BANNER_ROW: f32 = 16.0;
+const DEVICE_FOOTER_ROW: f32 = 26.0;
+const DEVICE_CARD_PADDING: f32 = 14.0;
+const DEVICE_CARD_CONTENT_HEIGHT: f32 =
+    DEVICE_TOP_ROW + 8.0 + DEVICE_BANNER_ROW + 8.0 + DEVICE_FOOTER_ROW;
+const DEVICE_CARD_HEIGHT: f32 = DEVICE_CARD_CONTENT_HEIGHT + DEVICE_CARD_PADDING * 2.0;
 
 pub(super) fn body<'a>(
     app: &'a ShellApp,
@@ -45,7 +52,7 @@ pub(super) fn body<'a>(
 ) -> Element<'a, Message> {
     let mut content = column![].width(Fill).height(Fill);
 
-    content = content.push(page_header(app));
+    content = content.push(scan_panel(app, network_dropdown, credential_dropdown));
 
     if let Some(status_strip) = result_header_status(
         app.notice.as_ref(),
@@ -64,54 +71,19 @@ pub(super) fn body<'a>(
     }
 
     content = content
-        .push(Space::new().height(Length::Fixed(12.0)))
-        .push(scan_bar_card(app, network_dropdown, credential_dropdown))
-        .push(Space::new().height(Length::Fixed(12.0)))
-        .push(metrics_strip(app))
         .push(Space::new().height(Length::Fixed(14.0)))
+        .push(metrics_row(app))
+        .push(Space::new().height(Length::Fixed(16.0)))
         .push(results_header(app))
-        .push(Space::new().height(Length::Fixed(10.0)))
+        .push(Space::new().height(Length::Fixed(12.0)))
         .push(container(device_area(app)).width(Fill).height(Fill))
         .push(Space::new().height(Length::Fixed(12.0)))
-        .push(log_console(app));
+        .push(log_feed(app));
 
     content.into()
 }
 
-fn page_header(app: &ShellApp) -> Element<'_, Message> {
-    let lang = app.app_language;
-    let subtitle = match lang {
-        AppLanguage::Chinese => "发现局域网主机并验证 SSH 凭据",
-        AppLanguage::English => "Discover LAN hosts and verify SSH credentials",
-    };
-    container(
-        row![
-            text(localized(lang, "扫描", "Scan"))
-                .size(20)
-                .font(fonts::semibold())
-                .style(|theme: &Theme| theme::text_primary(theme)),
-            text(subtitle)
-                .size(11)
-                .font(fonts::body())
-                .style(|theme: &Theme| theme::text_muted(theme)),
-        ]
-        .spacing(10)
-        .align_y(Alignment::End)
-        .width(Fill),
-    )
-    .width(Fill)
-    .height(Length::Fixed(PAGE_HEADER_HEIGHT))
-    .align_y(iced::alignment::Vertical::Bottom)
-    .padding(Padding {
-        top: 0.0,
-        right: 0.0,
-        bottom: 4.0,
-        left: 2.0,
-    })
-    .into()
-}
-
-fn scan_bar_card<'a>(
+fn scan_panel<'a>(
     app: &'a ShellApp,
     network_dropdown: Element<'a, Message>,
     credential_dropdown: Element<'a, Message>,
@@ -119,7 +91,7 @@ fn scan_bar_card<'a>(
     let lang = app.app_language;
     let disabled = app.is_scanning || app.is_verifying || app.is_connecting;
 
-    // Row 1: adapter / target subnet / ports / workers.
+    // Row 1: adapter / target / ports / workers.
     let adapter_field = column![
         field_label(localized(lang, "网卡", "Adapter")),
         container(network_dropdown)
@@ -130,7 +102,7 @@ fn scan_bar_card<'a>(
     .spacing(FIELD_LABEL_GAP)
     .width(Length::Fixed(ADAPTER_FIELD_WIDTH));
 
-    let subnet_field = column![
+    let target_field = column![
         field_label(localized(lang, "目标网段", "Target Subnet")),
         container(
             row![
@@ -178,21 +150,22 @@ fn scan_bar_card<'a>(
 
     let workers_field = workers_field(app);
 
-    let row_one = row![adapter_field, subnet_field, ports_field, workers_field]
-        .spacing(12)
+    let row_one = row![adapter_field, target_field, ports_field, workers_field]
+        .spacing(10)
         .align_y(Alignment::Start)
         .width(Fill);
 
-    // Row 2: username / password / verify / start.
+    // Row 2: username / password.
     let username_box = container(
         row![
-            container(icons::centered(Glyph::KeyRound, 16.0, 12.0, muted_icon()))
-                .padding(Padding {
+            container(icons::centered(Glyph::KeyRound, 16.0, 12.0, muted_icon())).padding(
+                Padding {
                     top: 0.0,
                     right: 0.0,
                     bottom: 0.0,
                     left: 10.0,
-                }),
+                }
+            ),
             container(
                 text_input(username_input_placeholder(lang), &app.ssh_username)
                     .on_input_maybe((!disabled).then_some(Message::SetUsername))
@@ -220,12 +193,9 @@ fn scan_bar_card<'a>(
     .style(field_box_style)
     .clip(true);
 
-    let username_field = column![
-        field_label(username_label(lang)),
-        username_box,
-    ]
-    .spacing(FIELD_LABEL_GAP)
-    .width(Fill);
+    let username_field = column![field_label(username_label(lang)), username_box]
+        .spacing(FIELD_LABEL_GAP)
+        .width(Fill);
 
     let password_field = column![
         field_label(password_label(lang)),
@@ -254,55 +224,74 @@ fn scan_bar_card<'a>(
     .spacing(FIELD_LABEL_GAP)
     .width(Fill);
 
-    let verify_enabled = app.can_start_verify();
-    let verify_label = if app.is_verifying {
-        localized(lang, "验证中…", "Verifying")
-    } else {
-        localized(lang, "验证凭证", "Verify")
-    };
-    let verify_button = button(
-        row![
-            icons::centered(
-                Glyph::Zap,
-                14.0,
-                12.0,
-                if verify_enabled {
-                    colors::rgb(0x47, 0x55, 0x69)
+    let row_two = row![username_field, password_field]
+        .spacing(10)
+        .align_y(Alignment::Start)
+        .width(Fill);
+
+    let form = column![row_one, row_two]
+        .spacing(FIELD_ROW_GAP)
+        .width(Fill);
+
+    let panel = row![hero_panel(app), form]
+        .spacing(HERO_GAP)
+        .align_y(Alignment::Start)
+        .width(Fill);
+
+    container(panel)
+        .width(Fill)
+        .padding(SCAN_CARD_PADDING)
+        .style(card_style)
+        .into()
+}
+
+fn hero_panel<'a>(app: &'a ShellApp) -> Element<'a, Message> {
+    let lang = app.app_language;
+    let (status_text, status_hint) = hero_status(app);
+
+    let header = row![
+        text(localized(lang, "扫描控制", "SCAN CONTROL"))
+            .size(10)
+            .font(fonts::semibold())
+            .style(|_| theme::solid_text(colors::rgba(0xFF, 0xFF, 0xFF, 0.72))),
+        Space::new().width(Fill),
+        container(Space::new().width(7.0).height(7.0)).style(move |_| {
+            container::Style::default()
+                .background(if app.is_scanning || app.is_verifying || app.is_connecting {
+                    colors::rgb(0xFD, 0xE6, 0x8A)
                 } else {
-                    colors::rgb(0xA0, 0xA8, 0xB5)
-                }
-            ),
-            text(verify_label)
-                .size(11)
-                .font(fonts::semibold())
-                .wrapping(iced::widget::text::Wrapping::None)
-                .style(move |theme: &Theme| {
-                    if verify_enabled {
-                        theme::text_primary(theme)
-                    } else {
-                        theme::solid_text(colors::rgb(0xA0, 0xA8, 0xB5))
-                    }
-                }),
-        ]
-        .spacing(5)
-        .align_y(Alignment::Center),
-    )
-    .width(Length::Fixed(VERIFY_BUTTON_WIDTH))
-    .height(Length::Fixed(FIELD_HEIGHT))
-    .padding(0)
-    .style(move |theme: &Theme, status| {
-        secondary_button_style(theme, status, !verify_enabled)
-    })
-    .on_press_maybe(verify_enabled.then_some(Message::StartVerify));
+                    colors::rgb(0x86, 0xEF, 0xAC)
+                })
+                .border(iced::Border {
+                    color: iced::Color::TRANSPARENT,
+                    width: 0.0,
+                    radius: border::radius(999),
+                })
+        }),
+    ]
+    .align_y(Alignment::Center)
+    .width(Fill);
+
+    let title = text(status_text)
+        .size(17)
+        .font(fonts::semibold())
+        .wrapping(iced::widget::text::Wrapping::None)
+        .style(|_| theme::solid_text(colors::rgb(0xFF, 0xFF, 0xFF)));
+
+    let hint = text(status_hint)
+        .size(10)
+        .font(fonts::body())
+        .wrapping(iced::widget::text::Wrapping::None)
+        .style(|_| theme::solid_text(colors::rgba(0xFF, 0xFF, 0xFF, 0.78)));
 
     let scan_enabled = app.is_scanning
         || (!app.is_verifying && !app.is_connecting && !app.is_refreshing_networks);
-    let scan_button = button(scan_button_content(app))
-        .width(Length::Fixed(START_BUTTON_WIDTH))
-        .height(Length::Fixed(FIELD_HEIGHT))
+    let start_button = button(scan_button_content(app))
+        .width(Fill)
+        .height(Length::Fixed(36.0))
         .padding([0, 10])
-        .style(move |theme: &Theme, status| {
-            primary_button_style(theme, status, scan_enabled, app.is_scanning)
+        .style(move |_theme: &Theme, status| {
+            hero_button_style(status, scan_enabled, app.is_scanning)
         })
         .on_press_maybe(scan_enabled.then_some(if app.is_scanning {
             Message::CancelScan
@@ -310,30 +299,198 @@ fn scan_bar_card<'a>(
             Message::StartScan
         }));
 
-    let action_spacer = || Space::new().height(Length::Fixed(FIELD_LABEL_HEIGHT + FIELD_LABEL_GAP));
-    let verify_col = column![action_spacer(), verify_button]
-        .spacing(0)
-        .width(Length::Shrink);
-    let start_col = column![action_spacer(), scan_button]
-        .spacing(0)
-        .width(Length::Shrink);
+    let verify_enabled = app.can_start_verify();
+    let verify_tip = localized(lang, "验证凭证", "Verify credentials");
+    let verify_button: Element<'a, Message> = tooltip(
+        button(icons::centered(
+            Glyph::Zap,
+            36.0,
+            15.0,
+            if verify_enabled {
+                colors::rgb(0xFF, 0xFF, 0xFF)
+            } else {
+                colors::rgba(0xFF, 0xFF, 0xFF, 0.45)
+            },
+        ))
+        .width(Length::Fixed(36.0))
+        .height(Length::Fixed(36.0))
+        .padding(0)
+        .style(move |_theme: &Theme, status| {
+            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            let background = if !verify_enabled {
+                colors::rgba(0xFF, 0xFF, 0xFF, 0.10)
+            } else if hovered {
+                colors::rgba(0xFF, 0xFF, 0xFF, 0.30)
+            } else {
+                colors::rgba(0xFF, 0xFF, 0xFF, 0.18)
+            };
+            button::Style {
+                snap: false,
+                background: Some(iced::Background::Color(background)),
+                text_color: iced::Color::WHITE,
+                border: iced::Border {
+                    color: colors::rgba(0xFF, 0xFF, 0xFF, 0.22),
+                    width: 1.0,
+                    radius: border::radius(11),
+                },
+                shadow: iced::Shadow::default(),
+            }
+        })
+        .on_press_maybe(verify_enabled.then_some(Message::StartVerify)),
+        container(
+            text(verify_tip)
+                .size(11)
+                .font(fonts::body())
+                .style(|_| theme::solid_text(colors::rgb(0xF8, 0xFA, 0xFC))),
+        )
+        .padding([5, 9])
+        .style(|_| {
+            container::Style::default()
+                .background(colors::rgb(0x1F, 0x29, 0x37))
+                .border(iced::Border {
+                    color: iced::Color::TRANSPARENT,
+                    width: 0.0,
+                    radius: border::radius(7),
+                })
+        }),
+        tooltip::Position::Bottom,
+    )
+    .gap(6)
+    .into();
 
-    let row_two = row![username_field, password_field, verify_col, start_col]
-        .spacing(12)
-        .align_y(Alignment::Start)
-        .width(Fill);
+    let content = column![
+        header,
+        Space::new().height(Length::Fixed(6.0)),
+        title,
+        Space::new().height(Length::Fixed(2.0)),
+        hint,
+        Space::new().height(Fill),
+        row![start_button, verify_button]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .width(Fill),
+    ]
+    .width(Fill)
+    .height(Fill);
 
-    let card = column![]
-        .spacing(SCAN_ROW_GAP)
-        .width(Fill)
-        .push(row_one)
-        .push(row_two);
-
-    container(card)
-        .width(Fill)
-        .padding(SCAN_CARD_PADDING)
-        .style(card_style)
+    container(content)
+        .width(Length::Fixed(HERO_WIDTH))
+        .height(Length::Fixed(HERO_HEIGHT))
+        .padding(14)
+        .style(hero_style)
         .into()
+}
+
+fn hero_status(app: &ShellApp) -> (String, String) {
+    let lang = app.app_language;
+    let ports = app.scan_ports_input.trim();
+    let ports = if ports.is_empty() { "22" } else { ports };
+    let workers = app.scan_concurrency_input.trim();
+    let workers = if workers.is_empty() { "256" } else { workers };
+    let hint = match lang {
+        AppLanguage::Chinese => format!("端口 {ports} · 并发 {workers}"),
+        AppLanguage::English => format!("Ports {ports} · Workers {workers}"),
+    };
+
+    if app.is_scanning {
+        let percent = app
+            .scan_progress
+            .filter(|(_, total)| *total > 0)
+            .map(|(scanned, total)| ((scanned as f32 / total as f32) * 100.0).round() as u32);
+        let text = match (lang, percent) {
+            (AppLanguage::Chinese, Some(percent)) => format!("正在扫描 {percent}%"),
+            (AppLanguage::English, Some(percent)) => format!("Scanning {percent}%"),
+            (AppLanguage::Chinese, None) => String::from("正在扫描…"),
+            (AppLanguage::English, None) => String::from("Scanning…"),
+        };
+        return (text, hint);
+    }
+    if app.is_verifying {
+        let text = match (lang, app.verify_progress) {
+            (AppLanguage::Chinese, Some((done, total))) => format!("正在验证 {done}/{total}"),
+            (AppLanguage::English, Some((done, total))) => format!("Verifying {done}/{total}"),
+            (AppLanguage::Chinese, None) => String::from("正在验证…"),
+            (AppLanguage::English, None) => String::from("Verifying…"),
+        };
+        return (text, hint);
+    }
+    if app.is_connecting {
+        return (
+            match lang {
+                AppLanguage::Chinese => String::from("正在连接…"),
+                AppLanguage::English => String::from("Connecting…"),
+            },
+            hint,
+        );
+    }
+    if app.is_refreshing_networks {
+        return (
+            match lang {
+                AppLanguage::Chinese => String::from("同步网卡…"),
+                AppLanguage::English => String::from("Refreshing…"),
+            },
+            hint,
+        );
+    }
+    (
+        match lang {
+            AppLanguage::Chinese => String::from("准备就绪"),
+            AppLanguage::English => String::from("Ready to scan"),
+        },
+        hint,
+    )
+}
+
+fn hero_style(_theme: &Theme) -> container::Style {
+    let gradient = iced::gradient::Linear::new(2.2_f32)
+        .add_stop(0.0, ACCENT)
+        .add_stop(0.55, colors::rgb(0x7C, 0x63, 0xEE))
+        .add_stop(1.0, ACCENT_LIGHT);
+    container::Style::default()
+        .background(iced::Background::Gradient(iced::Gradient::Linear(
+            gradient,
+        )))
+        .border(iced::Border {
+            color: iced::Color::TRANSPARENT,
+            width: 0.0,
+            radius: border::radius(16),
+        })
+        .shadow(iced::Shadow {
+            color: colors::rgba(0x6C, 0x5C, 0xE7, 0.28),
+            offset: iced::Vector::new(0.0, 8.0),
+            blur_radius: 18.0,
+        })
+}
+
+fn hero_button_style(status: button::Status, enabled: bool, is_scanning: bool) -> button::Style {
+    let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+    let background = if !enabled {
+        colors::rgba(0xFF, 0xFF, 0xFF, 0.55)
+    } else if hovered {
+        colors::rgb(0xF1, 0xEE, 0xFF)
+    } else {
+        colors::rgb(0xFF, 0xFF, 0xFF)
+    };
+    let text_color = if is_scanning {
+        colors::rgb(0xB4, 0x53, 0x09)
+    } else {
+        ACCENT_DEEP
+    };
+    button::Style {
+        snap: false,
+        background: Some(iced::Background::Color(background)),
+        text_color,
+        border: iced::Border {
+            color: iced::Color::TRANSPARENT,
+            width: 0.0,
+            radius: border::radius(11),
+        },
+        shadow: iced::Shadow {
+            color: colors::rgba(0x2B, 0x1F, 0x6B, 0.22),
+            offset: iced::Vector::new(0.0, 3.0),
+            blur_radius: 10.0,
+        },
+    }
 }
 
 fn workers_field<'a>(app: &'a ShellApp) -> Element<'a, Message> {
@@ -352,7 +509,7 @@ fn workers_field<'a>(app: &'a ShellApp) -> Element<'a, Message> {
         text(value_label)
             .size(11)
             .font(fonts::semibold())
-            .style(|_| theme::solid_text(colors::rgb(0x05, 0x96, 0x69))),
+            .style(move |theme: &Theme| theme::solid_text(accent(theme))),
     ]
     .align_y(Alignment::Center)
     .width(Fill);
@@ -377,16 +534,15 @@ fn workers_field<'a>(app: &'a ShellApp) -> Element<'a, Message> {
 }
 
 fn slider_style(theme: &Theme, _status: slider::Status) -> slider::Style {
-    let dark = is_dark(theme);
-    let track = if dark {
-        colors::rgb(0x24, 0x2E, 0x40)
+    let track = if is_dark(theme) {
+        colors::rgb(0x2C, 0x29, 0x42)
     } else {
-        colors::rgb(0xE4, 0xE9, 0xEF)
+        colors::rgb(0xE2, 0xDE, 0xF2)
     };
     slider::Style {
         rail: slider::Rail {
             backgrounds: (
-                iced::Background::Color(EMERALD),
+                iced::Background::Color(ACCENT),
                 iced::Background::Color(track),
             ),
             width: 4.0,
@@ -398,9 +554,9 @@ fn slider_style(theme: &Theme, _status: slider::Status) -> slider::Style {
         },
         handle: slider::Handle {
             shape: slider::HandleShape::Circle { radius: 6.5 },
-            background: iced::Background::Color(EMERALD),
+            background: iced::Background::Color(ACCENT),
             border_width: 3.0,
-            border_color: colors::rgba(0x10, 0xB9, 0x81, 0.22),
+            border_color: colors::rgba(0x6C, 0x5C, 0xE7, 0.20),
         },
     }
 }
@@ -409,40 +565,44 @@ fn white_spinner_tone(_theme: &Theme) -> iced::Color {
     iced::Color::WHITE
 }
 
+fn accent_spinner_tone(_theme: &Theme) -> iced::Color {
+    ACCENT_DEEP
+}
+
 fn scan_button_content<'a>(app: &ShellApp) -> Element<'a, Message> {
     let lang = app.app_language;
-    let white = iced::Color::WHITE;
-    if app.is_scanning {
+    let inner: Element<'a, Message> = if app.is_scanning {
         row![
             icons::themed_rotating_refresh_centered(
                 app.spinner_frame(),
                 14.0,
                 12.0,
-                white_spinner_tone,
+                accent_spinner_tone,
             ),
             text(localized(lang, "停止扫描", "Stop Scan"))
                 .font(fonts::semibold())
                 .size(12)
-                .style(move |_| theme::solid_text(white)),
+                .style(|_| theme::solid_text(colors::rgb(0xB4, 0x53, 0x09))),
         ]
         .spacing(5)
         .align_y(Alignment::Center)
         .into()
     } else {
         row![
-            icons::centered(Glyph::Zap, 14.0, 13.0, white),
+            icons::centered(Glyph::Zap, 14.0, 13.0, ACCENT_DEEP),
             text(localized(lang, "开始扫描", "Start Scan"))
                 .font(fonts::semibold())
                 .size(12)
-                .style(move |_| theme::solid_text(white)),
+                .style(|_| theme::solid_text(ACCENT_DEEP)),
         ]
         .spacing(5)
         .align_y(Alignment::Center)
         .into()
-    }
+    };
+    container(inner).width(Fill).center_x(Fill).into()
 }
 
-fn metrics_strip(app: &ShellApp) -> Element<'_, Message> {
+fn metrics_row(app: &ShellApp) -> Element<'_, Message> {
     let lang = app.app_language;
     let online = app.online_devices.len();
     let avg_latency = if app.probe_info_by_ip.is_empty() {
@@ -456,90 +616,72 @@ fn metrics_strip(app: &ShellApp) -> Element<'_, Message> {
         Some((total / app.probe_info_by_ip.len() as u64) as u32)
     };
 
-    let online_seg = metric_segment(
+    let online_metric = bare_metric(
         localized(lang, "在线主机", "Online Hosts"),
         online.to_string(),
         localized(lang, "台", "devices"),
-        Some((Glyph::Server, colors::rgb(0x38, 0xBD, 0xF8))),
     );
-    let latency_seg = metric_segment(
+    let latency_metric = bare_metric(
         localized(lang, "平均延迟", "Average Latency"),
         avg_latency
             .map(|value| value.to_string())
             .unwrap_or_else(|| String::from("--")),
         "ms",
-        Some((Glyph::Activity, EMERALD)),
     );
-    let progress_seg = progress_segment(app);
+    let progress_metric = progress_metric(app);
 
-    container(
-        row![
-            online_seg,
-            vertical_divider(),
-            latency_seg,
-            vertical_divider(),
-            progress_seg,
-        ]
-        .width(Fill)
-        .height(Fill)
-        .align_y(Alignment::Center),
-    )
+    row![
+        online_metric,
+        metric_divider(),
+        latency_metric,
+        metric_divider(),
+        progress_metric,
+    ]
     .width(Fill)
-    .height(Length::Fixed(METRICS_HEIGHT))
-    .style(card_style)
+    .align_y(Alignment::Center)
     .into()
 }
 
-fn metric_segment<'a>(
-    label: &'static str,
-    value: String,
-    unit: &'static str,
-    icon: Option<(Glyph, iced::Color)>,
-) -> Element<'a, Message> {
-    let mut header = row![
-        text(label)
-            .size(11)
-            .font(fonts::body())
-            .style(|theme: &Theme| theme::text_muted(theme)),
-        Space::new().width(Fill),
-    ]
-    .align_y(Alignment::Center)
-    .width(Fill);
-    if let Some((glyph, tone)) = icon {
-        header = header.push(icons::centered(glyph, 14.0, 12.0, tone));
-    }
-
-    let content = column![
-        header,
-        row![
-            text(value)
-                .size(20)
-                .font(fonts::semibold())
-                .style(|theme: &Theme| theme::text_primary(theme)),
-            text(unit)
+fn bare_metric<'a>(label: &'static str, value: String, unit: &'static str) -> Element<'a, Message> {
+    container(
+        column![
+            text(label)
                 .size(11)
                 .font(fonts::body())
-                .style(|theme: &Theme| theme::text_muted(theme)),
+                .style(move |theme: &Theme| theme::solid_text(text_muted(theme))),
+            row![
+                text(value)
+                    .size(22)
+                    .font(fonts::semibold())
+                    .style(move |theme: &Theme| theme::solid_text(text_strong(theme))),
+                text(unit)
+                    .size(11)
+                    .font(fonts::body())
+                    .style(move |theme: &Theme| theme::solid_text(text_muted(theme))),
+            ]
+            .spacing(5)
+            .align_y(Alignment::End),
         ]
-        .spacing(5)
-        .align_y(Alignment::End),
-    ]
-    .spacing(2)
-    .width(Fill);
-
-    container(content)
-        .width(Fill)
-        .height(Fill)
-        .padding(Padding {
-            top: 9.0,
-            right: 16.0,
-            bottom: 9.0,
-            left: 16.0,
-        })
-        .into()
+        .spacing(2)
+        .width(Length::Shrink),
+    )
+    .padding(Padding {
+        top: 0.0,
+        right: 18.0,
+        bottom: 0.0,
+        left: 4.0,
+    })
+    .into()
 }
 
-fn progress_segment<'a>(app: &'a ShellApp) -> Element<'a, Message> {
+fn metric_divider<'a>() -> Element<'a, Message> {
+    container(Space::new().width(1.0).height(34.0)).style(move |theme: &Theme| {
+        container::Style::default().background(hairline(theme))
+    })
+    .into()
+}
+
+fn progress_metric<'a>(app: &'a ShellApp) -> Element<'a, Message> {
     let lang = app.app_language;
     let (scanned, total, elapsed_ms) = scan_progress_display(app);
     let fraction = if total > 0 {
@@ -566,70 +708,53 @@ fn progress_segment<'a>(app: &'a ShellApp) -> Element<'a, Message> {
             text(localized(lang, "扫描进度", "Scan Progress"))
                 .size(11)
                 .font(fonts::body())
-                .style(|theme: &Theme| theme::text_muted(theme)),
+                .style(move |theme: &Theme| theme::solid_text(text_muted(theme))),
             Space::new().width(Fill),
             text(count_label)
                 .size(11)
                 .font(fonts::body())
-                .style(|theme: &Theme| theme::text_muted(theme)),
+                .style(move |theme: &Theme| theme::solid_text(text_muted(theme))),
+            Space::new().width(10.0),
+            text(percent_label)
+                .size(11)
+                .font(fonts::semibold())
+                .style(move |theme: &Theme| theme::solid_text(accent(theme))),
+            Space::new().width(8.0),
+            text(elapsed_label)
+                .size(11)
+                .font(fonts::body())
+                .style(move |theme: &Theme| theme::solid_text(text_muted(theme))),
         ]
         .align_y(Alignment::Center)
         .width(Fill),
         scan_progress_bar(fraction),
-        row![
-            text(percent_label)
-                .size(11)
-                .font(fonts::semibold())
-                .style(|_| theme::solid_text(colors::rgb(0x05, 0x96, 0x69))),
-            Space::new().width(Fill),
-            text(elapsed_label)
-                .size(11)
-                .font(fonts::body())
-                .style(|theme: &Theme| theme::text_muted(theme)),
-        ]
-        .align_y(Alignment::Center)
-        .width(Fill),
     ]
-    .spacing(5)
+    .spacing(7)
     .width(Fill);
 
     container(content)
         .width(Fill)
-        .height(Fill)
         .padding(Padding {
-            top: 9.0,
-            right: 16.0,
-            bottom: 9.0,
-            left: 16.0,
+            top: 0.0,
+            right: 4.0,
+            bottom: 0.0,
+            left: 18.0,
         })
-        .into()
-}
-
-fn vertical_divider<'a>() -> Element<'a, Message> {
-    container(Space::new().width(1.0).height(Fill)).style(|theme: &Theme| {
-        container::Style::default().background(hairline(theme))
-    })
-    .into()
-}
-
-fn horizontal_divider<'a>() -> Element<'a, Message> {
-    container(Space::new().width(Fill).height(1.0))
-        .style(|theme: &Theme| container::Style::default().background(hairline(theme)))
         .into()
 }
 
 fn scan_progress_bar<'a>(fraction: f32) -> Element<'a, Message> {
     let fraction = fraction.clamp(0.0, 1.0);
     let gradient = iced::gradient::Linear::new(0.0_f32)
-        .add_stop(0.0, colors::rgb(0x10, 0xB9, 0x81))
-        .add_stop(1.0, colors::rgb(0x22, 0xD3, 0xEE));
+        .add_stop(0.0, colors::rgb(0x6C, 0x5C, 0xE7))
+        .add_stop(1.0, colors::rgb(0x9B, 0x6B, 0xF2));
     progress_bar(0.0..=1.0, fraction)
         .girth(5)
         .style(move |theme: &Theme| progress_bar::Style {
             background: iced::Background::Color(if is_dark(theme) {
-                colors::rgb(0x24, 0x2E, 0x40)
+                colors::rgb(0x2C, 0x29, 0x42)
             } else {
-                colors::rgb(0xE8, 0xEC, 0xF1)
+                colors::rgb(0xE6, 0xE3, 0xF0)
             }),
             bar: iced::Background::Gradient(iced::Gradient::Linear(gradient)),
             border: iced::Border {
@@ -686,7 +811,7 @@ fn results_header(app: &ShellApp) -> Element<'_, Message> {
         text(localized(lang, "发现的主机", "Discovered Hosts"))
             .size(15)
             .font(fonts::semibold())
-            .style(|theme: &Theme| theme::text_primary(theme)),
+            .style(move |theme: &Theme| theme::solid_text(text_strong(theme))),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
@@ -713,16 +838,12 @@ fn count_badge<'a>(label: String) -> Element<'a, Message> {
         text(label)
             .size(11)
             .font(fonts::semibold())
-            .style(|theme: &Theme| theme::text_muted(theme)),
+            .style(move |theme: &Theme| theme::solid_text(accent(theme))),
     )
-    .padding([2, 8])
-    .style(|theme: &Theme| {
+    .padding([2, 9])
+    .style(move |theme: &Theme| {
         container::Style::default()
-            .background(if is_dark(theme) {
-                colors::rgba(0xFF, 0xFF, 0xFF, 0.08)
-            } else {
-                colors::rgb(0xE8, 0xEB, 0xEF)
-            })
+            .background(accent_soft(theme))
             .border(iced::Border {
                 color: iced::Color::TRANSPARENT,
                 width: 0.0,
@@ -770,11 +891,12 @@ fn comparison_chip<'a>(app: &'a ShellApp) -> Option<Element<'a, Message>> {
         }
     };
     let has_diff = comparison.has_differences();
-    let tone = if has_diff {
-        colors::rgb(0x25, 0x63, 0xEB)
+    let (r, g, b) = if has_diff {
+        (0x25u8, 0x63u8, 0xEBu8)
     } else {
-        colors::rgb(0x05, 0x96, 0x69)
+        (0x16u8, 0xA3u8, 0x4Au8)
     };
+    let tone = colors::rgb(r, g, b);
     Some(
         container(
             text(summary)
@@ -783,13 +905,8 @@ fn comparison_chip<'a>(app: &'a ShellApp) -> Option<Element<'a, Message>> {
                 .wrapping(iced::widget::text::Wrapping::None)
                 .style(move |_| theme::solid_text(tone)),
         )
-        .padding([3, 8])
+        .padding([3, 9])
         .style(move |theme: &Theme| {
-            let (r, g, b) = if has_diff {
-                (0x25u8, 0x63u8, 0xEBu8)
-            } else {
-                (0x05u8, 0x96u8, 0x69u8)
-            };
             container::Style::default()
                 .background(colors::rgba(r, g, b, if is_dark(theme) { 0.16 } else { 0.08 }))
                 .border(iced::Border {
@@ -817,7 +934,7 @@ fn device_area(app: &ShellApp) -> Element<'_, Message> {
         if app.devices.is_empty() {
             return ui::device_list::placeholder(result_placeholder_state(app), lang);
         }
-        return device_list_card(app);
+        return device_grid(app);
     }
     if app.is_refreshing_networks {
         return ui::device_list::placeholder(
@@ -842,71 +959,32 @@ fn result_placeholder_state(app: &ShellApp) -> ui::device_list::PlaceholderState
     ui::device_list::PlaceholderState::NoMatches
 }
 
-fn device_list_card(app: &ShellApp) -> Element<'_, Message> {
-    let lang = app.app_language;
-    let mut rows = column![].width(Fill);
-    for (index, device) in app.devices.iter().enumerate() {
-        if index > 0 {
-            rows = rows.push(horizontal_divider());
+fn device_grid(app: &ShellApp) -> Element<'_, Message> {
+    let mut rows = column![].spacing(14).width(Fill);
+    for chunk in app.devices.chunks(2) {
+        let mut pair = row![].spacing(14).width(Fill).align_y(Alignment::Start);
+        for device in chunk {
+            pair = pair.push(device_card(app, device));
         }
-        rows = rows.push(device_row(app, device));
+        if chunk.len() == 1 {
+            pair = pair.push(Space::new().width(Fill));
+        }
+        rows = rows.push(pair);
     }
 
-    let header = container(
-        row![
-            Space::new().width(Length::Fixed(53.0)),
-            text(localized(lang, "主机 / SSH 服务", "HOST / SSH SERVICE"))
-                .size(10)
-                .font(fonts::semibold())
-                .style(|theme: &Theme| theme::text_muted(theme))
-                .width(Fill),
-            text(localized(lang, "延迟", "LATENCY"))
-                .size(10)
-                .font(fonts::semibold())
-                .style(|theme: &Theme| theme::text_muted(theme))
-                .width(Length::Fixed(ROW_LATENCY_WIDTH))
-                .align_x(Alignment::End),
-            Space::new().width(10.0),
-            text(localized(lang, "状态", "STATUS"))
-                .size(10)
-                .font(fonts::semibold())
-                .style(|theme: &Theme| theme::text_muted(theme))
-                .width(Length::Fixed(ROW_STATUS_WIDTH))
-                .align_x(Alignment::Center),
-            Space::new().width(Length::Fixed(ROW_ACTIONS_WIDTH + 10.0)),
-        ]
-        .align_y(Alignment::Center)
-        .width(Fill)
-        .height(Length::Fixed(28.0)),
-    )
-    .padding(Padding {
+    scrollable(container(rows).width(Fill).padding(Padding {
         top: 0.0,
-        right: 10.0,
-        bottom: 0.0,
-        left: 14.0,
-    })
-    .width(Fill);
-
-    container(
-        column![
-            header,
-            horizontal_divider(),
-            scrollable(rows)
-                .width(Fill)
-                .height(Fill)
-                .style(theme::styles::custom_scrollbar),
-        ]
-        .width(Fill)
-        .height(Fill),
-    )
+        right: 4.0,
+        bottom: 4.0,
+        left: 0.0,
+    }))
     .width(Fill)
     .height(Fill)
-    .style(card_style)
-    .clip(true)
+    .style(theme::styles::custom_scrollbar)
     .into()
 }
 
-fn device_row<'a>(app: &'a ShellApp, device: &'a Device) -> Element<'a, Message> {
+fn device_card<'a>(app: &'a ShellApp, device: &'a Device) -> Element<'a, Message> {
     let lang = app.app_language;
     let layered_status = app
         .online_devices
@@ -929,52 +1007,26 @@ fn device_row<'a>(app: &'a ShellApp, device: &'a Device) -> Element<'a, Message>
     let diff = device_diff_tag(app, device.ip.as_str());
 
     let failed = matches!(device.status, DeviceStatus::Denied | DeviceStatus::Error);
-    let stripe_color = match device.status {
-        DeviceStatus::Ready => colors::rgb(0x10, 0xB9, 0x81),
-        DeviceStatus::Denied | DeviceStatus::Error => colors::rgb(0xEF, 0x44, 0x44),
-        DeviceStatus::Untested => {
-            if ssh_open {
-                colors::rgb(0xF5, 0x9E, 0x0B)
-            } else {
-                colors::rgb(0xCB, 0xD5, 0xE1)
-            }
-        }
-    };
-    let icon_color = if failed {
-        colors::rgb(0xEF, 0x44, 0x44)
+    let (icon_color, icon_tint) = if failed {
+        (DANGER, colors::rgba(0xE5, 0x48, 0x4D, 0.10))
+    } else if device.status == DeviceStatus::Ready {
+        (SUCCESS, colors::rgba(0x16, 0xA3, 0x4A, 0.10))
     } else if ssh_open {
-        colors::rgb(0x2E, 0x90, 0xF5)
+        (ACCENT, colors::rgba(0x6C, 0x5C, 0xE7, 0.10))
     } else {
-        colors::rgb(0x9C, 0xA3, 0xAF)
-    };
-    let icon_tint = if failed {
-        colors::rgba(0xEF, 0x44, 0x44, 0.10)
-    } else if ssh_open {
-        colors::rgba(0x2E, 0x90, 0xF5, 0.10)
-    } else {
-        colors::rgba(0x9C, 0xA3, 0xAF, 0.12)
+        (colors::rgb(0x9C, 0xA3, 0xAF), colors::rgba(0x9C, 0xA3, 0xAF, 0.12))
     };
 
-    let stripe = container(Space::new().width(3.0).height(30.0)).style(move |_| {
-        container::Style::default()
-            .background(stripe_color)
-            .border(iced::Border {
-                color: iced::Color::TRANSPARENT,
-                width: 0.0,
-                radius: border::radius(999),
-            })
-    });
-
-    let icon_box = container(icons::centered(Glyph::Terminal, 30.0, 14.0, icon_color))
-        .width(30.0)
-        .height(30.0)
+    let icon_box = container(icons::centered(Glyph::Terminal, DEVICE_ICON_BOX, 15.0, icon_color))
+        .width(DEVICE_ICON_BOX)
+        .height(DEVICE_ICON_BOX)
         .style(move |_| {
             container::Style::default()
                 .background(icon_tint)
                 .border(iced::Border {
                     color: iced::Color::TRANSPARENT,
                     width: 0.0,
-                    radius: border::radius(8),
+                    radius: border::radius(10),
                 })
         });
 
@@ -987,29 +1039,30 @@ fn device_row<'a>(app: &'a ShellApp, device: &'a Device) -> Element<'a, Message>
         }
     };
 
-    let mut title_line = row![
+    let mut ip_line = row![
         text(&device.ip)
-            .size(13)
+            .size(14)
             .font(fonts::semibold())
             .wrapping(iced::widget::text::Wrapping::None)
-            .style(|theme: &Theme| theme::text_primary(theme)),
+            .style(move |theme: &Theme| theme::solid_text(text_strong(theme))),
     ]
     .spacing(6)
     .align_y(Alignment::Center);
-
     if let Some(port) = port {
-        title_line = title_line.push(port_chip(format!(":{port}")));
+        ip_line = ip_line.push(port_chip(format!(":{port}")));
     }
+
+    let mut sub_line = row![].spacing(6).align_y(Alignment::Center);
     if !name_text.is_empty() {
-        title_line = title_line.push(
+        sub_line = sub_line.push(
             text(name_text)
                 .size(11)
                 .wrapping(iced::widget::text::Wrapping::None)
-                .style(|theme: &Theme| theme::text_muted(theme)),
+                .style(move |theme: &Theme| theme::solid_text(text_muted(theme))),
         );
     }
     if let Some(tag) = diff {
-        title_line = title_line.push(diff_badge(tag, lang));
+        sub_line = sub_line.push(diff_badge(tag, lang));
     }
     if device.status == DeviceStatus::Ready {
         if let Some(pair) = credential {
@@ -1017,114 +1070,109 @@ fn device_row<'a>(app: &'a ShellApp, device: &'a Device) -> Element<'a, Message>
                 Some(password) => format!("{} / {}", pair.username, password),
                 None => pair.username.clone(),
             };
-            title_line = title_line.push(credential_chip(label));
+            sub_line = sub_line.push(credential_chip(label));
         }
     }
 
-    let mut subtitle_line = row![].spacing(10).align_y(Alignment::Center);
+    let title_column = column![ip_line, sub_line]
+        .spacing(3)
+        .width(Fill)
+        .align_x(Alignment::Start);
+
+    let mut top_row = row![icon_box, title_column, status_chip(lang, device.status, ssh_open)]
+        .spacing(10)
+        .align_y(Alignment::Center)
+        .height(Length::Fixed(DEVICE_TOP_ROW));
+    let _ = &mut top_row;
+
     let banner_text = banner
         .filter(|value| !value.trim().is_empty())
         .map(|value| value.trim().to_owned())
-        .unwrap_or_else(|| localized(lang, "未获取到 SSH Banner", "No SSH banner captured").to_owned());
-    subtitle_line = subtitle_line.push(
+        .unwrap_or_else(|| {
+            localized(lang, "未获取到 SSH Banner", "No SSH banner captured").to_owned()
+        });
+    let banner_row = container(
         text(banner_text)
             .size(11)
             .font(fonts::body())
             .wrapping(iced::widget::text::Wrapping::None)
-            .style(|theme: &Theme| theme::text_muted(theme)),
-    );
+            .style(move |theme: &Theme| theme::solid_text(text_muted(theme))),
+    )
+    .width(Fill)
+    .height(Length::Fixed(DEVICE_BANNER_ROW))
+    .align_y(iced::alignment::Vertical::Center)
+    .clip(true);
+
+    let mut footer = row![].spacing(6).align_y(Alignment::Center);
     if let Some(note) = note {
-        subtitle_line = subtitle_line.push(
+        footer = footer.push(
+            container(
+                row![
+                    icons::centered(Glyph::Pencil, 12.0, 9.0, muted_icon()),
+                    text(note.trim())
+                        .size(10)
+                        .wrapping(iced::widget::text::Wrapping::None)
+                        .style(move |theme: &Theme| theme::solid_text(text_muted(theme))),
+                ]
+                .spacing(3)
+                .align_y(Alignment::Center),
+            )
+            .width(Fill)
+            .clip(true),
+        );
+    } else {
+        footer = footer.push(Space::new().width(Fill));
+    }
+    if let Some(latency_ms) = latency {
+        footer = footer.push(
             row![
-                icons::centered(Glyph::Pencil, 12.0, 9.0, colors::rgb(0x94, 0xA3, 0xB8)),
-                text(note.trim())
+                icons::centered(Glyph::Activity, 12.0, 10.0, muted_icon()),
+                text(format!("{latency_ms} ms"))
                     .size(10)
-                    .wrapping(iced::widget::text::Wrapping::None)
-                    .style(|theme: &Theme| theme::text_muted(theme)),
+                    .font(fonts::body())
+                    .style(move |theme: &Theme| theme::solid_text(text_muted(theme))),
             ]
             .spacing(3)
             .align_y(Alignment::Center),
         );
     }
-    let subtitle_line: Element<'a, Message> = container(subtitle_line)
+    footer = footer
+        .push(card_action_button(
+            Glyph::Copy,
+            localized(lang, "复制", "Copy"),
+            Some(Message::CopyDeviceIp(device.ip.clone())),
+        ))
+        .push(card_action_button(
+            Glyph::Terminal,
+            localized(lang, "终端", "Terminal"),
+            ssh_open.then(|| Message::ConnectShell(device.ip.clone())),
+        ))
+        .push(card_action_button(
+            Glyph::ChevronRight,
+            localized(lang, "详情", "Details"),
+            Some(Message::SelectDevice(device.id.clone())),
+        ));
+
+    let content = column![top_row, banner_row, footer]
+        .spacing(8)
         .width(Fill)
-        .clip(true)
-        .into();
+        .height(Length::Fixed(DEVICE_CARD_CONTENT_HEIGHT));
 
-    let info = column![title_line, subtitle_line]
-        .spacing(3)
-        .width(Fill);
-
-    let latency_cell: Element<'a, Message> = container(
-        text(
-            latency
-                .map(|value| format!("{value} ms"))
-                .unwrap_or_else(|| String::from("--")),
-        )
-        .size(11)
-        .font(fonts::body())
-        .wrapping(iced::widget::text::Wrapping::None)
-        .style(|theme: &Theme| theme::text_muted(theme)),
-    )
-    .width(Length::Fixed(ROW_LATENCY_WIDTH))
-    .align_x(Alignment::End)
-    .into();
-
-    let status_cell: Element<'a, Message> = container(status_chip(lang, device.status, ssh_open))
-        .width(Length::Fixed(ROW_STATUS_WIDTH))
-        .center_x(Length::Fixed(ROW_STATUS_WIDTH))
-        .into();
-
-    let clickable = button(
-        row![stripe, icon_box, info, latency_cell, status_cell]
-            .spacing(10)
-            .align_y(Alignment::Center)
-            .width(Fill)
-            .height(Fill),
-    )
-    .width(Fill)
-    .height(Fill)
-    .padding(Padding {
-        top: 0.0,
-        right: 0.0,
-        bottom: 0.0,
-        left: 14.0,
-    })
-    .style(row_button_style)
-    .on_press(Message::SelectDevice(device.id.clone()));
-
-    let actions = container(
-        row![
-            row_action_button(
-                Glyph::Copy,
-                localized(lang, "复制 IP", "Copy IP"),
-                Some(Message::CopyDeviceIp(device.ip.clone())),
-            ),
-            row_action_button(
-                Glyph::Terminal,
-                localized(lang, "打开终端", "Open Terminal"),
-                ssh_open.then(|| Message::ConnectShell(device.ip.clone())),
-            ),
-            row_action_button(
-                Glyph::ChevronRight,
-                localized(lang, "查看详情", "View Details"),
-                Some(Message::SelectDevice(device.id.clone())),
-            ),
-        ]
-        .spacing(2)
-        .align_y(Alignment::Center),
-    )
-    .padding(Padding {
-        top: 0.0,
-        right: 10.0,
-        bottom: 0.0,
-        left: 0.0,
-    });
-
-    row![clickable, actions]
+    let is_selected = app.selected_device_id.as_deref() == Some(device.id.as_str());
+    container(content)
         .width(Fill)
-        .height(Length::Fixed(ROW_HEIGHT))
-        .align_y(Alignment::Center)
+        .height(Length::Fixed(DEVICE_CARD_HEIGHT))
+        .padding(DEVICE_CARD_PADDING)
+        .style(move |theme: &Theme| {
+            let mut style = card_style(theme);
+            style.border.radius = border::radius(DEVICE_CARD_RADIUS);
+            style.border.color = if is_selected {
+                colors::rgba(0x6C, 0x5C, 0xE7, 0.55)
+            } else {
+                hairline(theme)
+            };
+            style
+        })
         .into()
 }
 
@@ -1133,53 +1181,41 @@ fn status_chip<'a>(
     status: DeviceStatus,
     ssh_open: bool,
 ) -> Element<'a, Message> {
-    let (label, dot, bg_light, bg_dark, border_light, text_light, text_dark): (
-        &'static str,
-        iced::Color,
-        iced::Color,
-        iced::Color,
-        iced::Color,
-        iced::Color,
-        iced::Color,
-    ) = match status {
+    let (label, dot, bg_light, bg_dark, text_light, text_dark) = match status {
         DeviceStatus::Ready => (
             localized(lang, "已验证", "Verified"),
-            colors::rgb(0x10, 0xB9, 0x81),
-            colors::rgb(0xEC, 0xFD, 0xF5),
-            colors::rgba(0x10, 0xB9, 0x81, 0.16),
-            colors::rgb(0xBB, 0xF7, 0xD9),
-            colors::rgb(0x04, 0x78, 0x57),
-            colors::rgb(0x6E, 0xE7, 0xB7),
+            SUCCESS,
+            colors::rgb(0xE9, 0xF9, 0xEF),
+            colors::rgba(0x16, 0xA3, 0x4A, 0.16),
+            colors::rgb(0x15, 0x80, 0x3D),
+            colors::rgb(0x86, 0xEF, 0xAC),
         ),
         DeviceStatus::Denied | DeviceStatus::Error => (
             localized(lang, "验证失败", "Failed"),
-            colors::rgb(0xEF, 0x44, 0x44),
-            colors::rgb(0xFE, 0xF2, 0xF2),
-            colors::rgba(0xEF, 0x44, 0x44, 0.14),
-            colors::rgb(0xFE, 0xCA, 0xCA),
-            colors::rgb(0xB9, 0x1C, 0x1C),
+            DANGER,
+            colors::rgb(0xFD, 0xEC, 0xEC),
+            colors::rgba(0xE5, 0x48, 0x4D, 0.16),
+            colors::rgb(0xB4, 0x23, 0x18),
             colors::rgb(0xFC, 0xA5, 0xA5),
         ),
         DeviceStatus::Untested => {
             if ssh_open {
                 (
                     localized(lang, "待验证", "Unverified"),
-                    colors::rgb(0xF5, 0x9E, 0x0B),
-                    colors::rgb(0xFF, 0xFB, 0xEB),
-                    colors::rgba(0xF5, 0x9E, 0x0B, 0.14),
-                    colors::rgb(0xFD, 0xE6, 0x8A),
+                    WARNING,
+                    colors::rgb(0xFE, 0xF3, 0xE2),
+                    colors::rgba(0xD9, 0x77, 0x06, 0.16),
                     colors::rgb(0x92, 0x40, 0x0E),
                     colors::rgb(0xFC, 0xD3, 0x4D),
                 )
             } else {
                 (
                     localized(lang, "无 SSH", "No SSH"),
-                    colors::rgb(0x94, 0xA3, 0xB8),
-                    colors::rgb(0xF1, 0xF5, 0xF9),
-                    colors::rgba(0x94, 0xA3, 0xB8, 0.14),
-                    colors::rgb(0xE2, 0xE8, 0xF0),
-                    colors::rgb(0x47, 0x55, 0x69),
-                    colors::rgb(0x94, 0xA3, 0xB8),
+                    colors::rgb(0x9C, 0xA3, 0xAF),
+                    colors::rgb(0xF1, 0xEF, 0xF7),
+                    colors::rgba(0xFF, 0xFF, 0xFF, 0.08),
+                    colors::rgb(0x5B, 0x58, 0x72),
+                    colors::rgb(0x9B, 0x97, 0xB8),
                 )
             }
         }
@@ -1212,12 +1248,8 @@ fn status_chip<'a>(
         container::Style::default()
             .background(if is_dark(theme) { bg_dark } else { bg_light })
             .border(iced::Border {
-                color: if is_dark(theme) {
-                    colors::rgba(0xFF, 0xFF, 0xFF, 0.10)
-                } else {
-                    border_light
-                },
-                width: 1.0,
+                color: iced::Color::TRANSPARENT,
+                width: 0.0,
                 radius: border::radius(999),
             })
     })
@@ -1230,23 +1262,15 @@ fn port_chip<'a>(label: String) -> Element<'a, Message> {
             .size(10)
             .font(fonts::body())
             .wrapping(iced::widget::text::Wrapping::None)
-            .style(|theme: &Theme| theme::text_muted(theme)),
+            .style(move |theme: &Theme| theme::solid_text(text_muted(theme))),
     )
     .padding([1, 5])
-    .style(|theme: &Theme| {
+    .style(move |theme: &Theme| {
         container::Style::default()
-            .background(if is_dark(theme) {
-                colors::rgba(0xFF, 0xFF, 0xFF, 0.07)
-            } else {
-                colors::rgb(0xF1, 0xF4, 0xF7)
-            })
+            .background(surface_soft(theme))
             .border(iced::Border {
-                color: if is_dark(theme) {
-                    colors::rgba(0xFF, 0xFF, 0xFF, 0.08)
-                } else {
-                    colors::rgb(0xE2, 0xE7, 0xEE)
-                },
-                width: 1.0,
+                color: iced::Color::TRANSPARENT,
+                width: 0.0,
                 radius: border::radius(5),
             })
     })
@@ -1259,21 +1283,21 @@ fn credential_chip<'a>(label: String) -> Element<'a, Message> {
             .size(10)
             .font(fonts::body())
             .wrapping(iced::widget::text::Wrapping::None)
-            .style(|theme: &Theme| {
+            .style(move |theme: &Theme| {
                 theme::solid_text(if is_dark(theme) {
-                    colors::rgb(0x6E, 0xE7, 0xB7)
+                    colors::rgb(0x86, 0xEF, 0xAC)
                 } else {
-                    colors::rgb(0x04, 0x78, 0x57)
+                    colors::rgb(0x15, 0x80, 0x3D)
                 })
             }),
     )
     .padding([1, 6])
-    .style(|theme: &Theme| {
+    .style(move |theme: &Theme| {
         container::Style::default()
-            .background(colors::rgba(0x10, 0xB9, 0x81, if is_dark(theme) { 0.16 } else { 0.09 }))
+            .background(colors::rgba(0x16, 0xA3, 0x4A, if is_dark(theme) { 0.16 } else { 0.09 }))
             .border(iced::Border {
-                color: colors::rgba(0x10, 0xB9, 0x81, 0.24),
-                width: 1.0,
+                color: iced::Color::TRANSPARENT,
+                width: 0.0,
                 radius: border::radius(5),
             })
     })
@@ -1282,13 +1306,13 @@ fn credential_chip<'a>(label: String) -> Element<'a, Message> {
 
 fn diff_badge<'a>(tag: ui::device_list::DeviceDiffTag, lang: AppLanguage) -> Element<'a, Message> {
     let (r, g, b) = match tag {
-        ui::device_list::DeviceDiffTag::New => (0x10u8, 0xB9u8, 0x81u8),
-        ui::device_list::DeviceDiffTag::Changed => (0xF5u8, 0x9Eu8, 0x0Bu8),
+        ui::device_list::DeviceDiffTag::New => (0x16u8, 0xA3u8, 0x4Au8),
+        ui::device_list::DeviceDiffTag::Changed => (0xD9u8, 0x77u8, 0x06u8),
     };
     let tone = colors::rgb(r, g, b);
     container(
         text(tag.label(lang))
-            .size(10)
+            .size(9)
             .font(fonts::semibold())
             .wrapping(iced::widget::text::Wrapping::None)
             .style(move |_| theme::solid_text(tone)),
@@ -1298,8 +1322,8 @@ fn diff_badge<'a>(tag: ui::device_list::DeviceDiffTag, lang: AppLanguage) -> Ele
         container::Style::default()
             .background(colors::rgba(r, g, b, 0.12))
             .border(iced::Border {
-                color: colors::rgba(r, g, b, 0.30),
-                width: 1.0,
+                color: iced::Color::TRANSPARENT,
+                width: 0.0,
                 radius: border::radius(999),
             })
     })
@@ -1317,74 +1341,61 @@ fn device_diff_tag(app: &ShellApp, ip: &str) -> Option<ui::device_list::DeviceDi
     }
 }
 
-fn row_action_button<'a>(
+fn card_action_button<'a>(
     glyph: Glyph,
-    tip: &'a str,
+    label: &'static str,
     message: Option<Message>,
 ) -> Element<'a, Message> {
     let enabled = message.is_some();
     let tone = if enabled {
-        colors::rgb(0x64, 0x74, 0x8B)
+        colors::rgb(0x5B, 0x58, 0x72)
     } else {
-        colors::rgb(0xC3, 0xCB, 0xD6)
+        colors::rgb(0xC0, 0xBC, 0xD2)
     };
-    let content: Element<'a, Message> = button(icons::centered(glyph, 28.0, 14.0, tone))
-        .width(Length::Fixed(28.0))
-        .height(Length::Fixed(28.0))
-        .padding(0)
-        .style(move |theme: &Theme, status| {
-            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            let dark = is_dark(theme);
-            button::Style {
-                snap: false,
-                background: Some(iced::Background::Color(
-                    if hovered && enabled {
-                        if dark {
-                            colors::rgba(0xFF, 0xFF, 0xFF, 0.08)
-                        } else {
-                            colors::rgb(0xEE, 0xF1, 0xF5)
-                        }
-                    } else {
-                        iced::Color::TRANSPARENT
-                    },
-                )),
-                text_color: tone,
-                border: iced::Border {
-                    color: iced::Color::TRANSPARENT,
-                    width: 0.0,
-                    radius: border::radius(7),
-                },
-                shadow: iced::Shadow::default(),
-            }
-        })
-        .on_press_maybe(message)
-        .into();
-
-    tooltip(
-        content,
-        container(
-            text(tip)
-                .size(11)
+    button(
+        row![
+            icons::centered(glyph, 13.0, 10.0, tone),
+            text(label)
+                .size(10)
                 .font(fonts::body())
-                .style(|_| theme::solid_text(colors::rgb(0xF8, 0xFA, 0xFC))),
-        )
-        .padding([5, 9])
-        .style(|_| {
-            container::Style::default()
-                .background(colors::rgb(0x1E, 0x29, 0x3B))
-                .border(iced::Border {
-                    color: colors::rgba(0xFF, 0xFF, 0xFF, 0.10),
-                    width: 1.0,
-                    radius: border::radius(7),
-                })
-        }),
-        tooltip::Position::Top,
+                .wrapping(iced::widget::text::Wrapping::None)
+                .style(move |theme: &Theme| {
+                    if enabled {
+                        theme::solid_text(text_muted(theme))
+                    } else {
+                        theme::solid_text(colors::rgba(0x9B, 0x97, 0xB8, 0.55))
+                    }
+                }),
+        ]
+        .spacing(3)
+        .align_y(Alignment::Center),
     )
-    .gap(6)
+    .padding([5, 8])
+    .style(move |theme: &Theme, status| {
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        button::Style {
+            snap: false,
+            background: Some(iced::Background::Color(
+                if hovered && enabled {
+                    accent_soft(theme)
+                } else {
+                    surface_soft(theme)
+                },
+            )),
+            text_color: text_muted(theme),
+            border: iced::Border {
+                color: iced::Color::TRANSPARENT,
+                width: 0.0,
+                radius: border::radius(8),
+            },
+            shadow: iced::Shadow::default(),
+        }
+    })
+    .on_press_maybe(message)
     .into()
 }
 
-fn log_console<'a>(app: &'a ShellApp) -> Element<'a, Message> {
+fn log_feed<'a>(app: &'a ShellApp) -> Element<'a, Message> {
     let lang = app.app_language;
     let count_label = match lang {
         AppLanguage::Chinese => format!("{} 条", app.run_logs.len()),
@@ -1396,28 +1407,28 @@ fn log_console<'a>(app: &'a ShellApp) -> Element<'a, Message> {
         Glyph::ChevronUp
     };
     let header = row![
-        icons::centered(Glyph::Terminal, 14.0, 12.0, EMERALD_LIGHT),
+        icons::centered(Glyph::Terminal, 14.0, 12.0, ACCENT),
         text(localized(lang, "运行日志", "Run Log"))
             .font(fonts::semibold())
-            .size(11)
-            .style(|_| theme::solid_text(colors::rgb(0xE2, 0xE8, 0xF0))),
+            .size(12)
+            .style(move |theme: &Theme| theme::solid_text(text_strong(theme))),
         Space::new().width(Fill),
         text(count_label)
             .size(10)
-            .style(|_| theme::solid_text(colors::rgb(0x64, 0x74, 0x8B))),
-        button(icons::centered(chevron, 18.0, 11.0, colors::rgb(0x94, 0xA3, 0xB8)))
+            .style(move |theme: &Theme| theme::solid_text(text_muted(theme))),
+        button(icons::centered(chevron, 18.0, 11.0, muted_icon()))
             .padding(2)
-            .style(|_theme: &Theme, status| {
+            .style(move |theme: &Theme, status| {
                 let hovered =
                     matches!(status, button::Status::Hovered | button::Status::Pressed);
                 button::Style {
                     snap: false,
                     background: Some(iced::Background::Color(if hovered {
-                        colors::rgba(0xFF, 0xFF, 0xFF, 0.08)
+                        accent_soft(theme)
                     } else {
                         iced::Color::TRANSPARENT
                     })),
-                    text_color: colors::rgb(0x94, 0xA3, 0xB8),
+                    text_color: muted_icon(),
                     border: iced::Border {
                         color: iced::Color::TRANSPARENT,
                         width: 0.0,
@@ -1432,25 +1443,11 @@ fn log_console<'a>(app: &'a ShellApp) -> Element<'a, Message> {
     .align_y(Alignment::Center)
     .width(Fill);
 
-    let console_style = |theme: &Theme| container::Style {
-        background: Some(iced::Background::Color(if is_dark(theme) {
-            colors::rgb(0x07, 0x0B, 0x12)
-        } else {
-            colors::rgb(0x0B, 0x12, 0x20)
-        })),
-        border: iced::Border {
-            color: colors::rgba(0xFF, 0xFF, 0xFF, 0.07),
-            width: 1.0,
-            radius: border::radius(12),
-        },
-        ..container::Style::default()
-    };
-
     if !app.log_panel_open {
         return container(header)
             .width(Fill)
-            .padding([9, 14])
-            .style(console_style)
+            .padding([10, 16])
+            .style(card_style)
             .into();
     }
 
@@ -1461,19 +1458,25 @@ fn log_console<'a>(app: &'a ShellApp) -> Element<'a, Message> {
             "No logs yet. Scan activity will appear here.",
         ))
         .size(11)
-        .style(|_| theme::solid_text(colors::rgb(0x64, 0x74, 0x8B)))
+        .style(move |theme: &Theme| theme::solid_text(text_muted(theme)))
         .into()
     } else {
         let list = app
             .run_logs
             .iter()
             .rev()
-            .fold(column!().spacing(2).width(Fill), |column, entry| {
-                let tone = match entry.tone {
-                    super::super::state::RunLogTone::Info => colors::rgb(0x94, 0xA3, 0xB8),
-                    super::super::state::RunLogTone::Success => colors::rgb(0x34, 0xD3, 0x99),
-                    super::super::state::RunLogTone::Warning => colors::rgb(0xFB, 0xBF, 0x24),
-                    super::super::state::RunLogTone::Error => colors::rgb(0xF8, 0x71, 0x71),
+            .fold(column!().spacing(3).width(Fill), |column, entry| {
+                let dot = match entry.tone {
+                    super::super::state::RunLogTone::Info => colors::rgb(0xA9, 0xA4, 0xC4),
+                    super::super::state::RunLogTone::Success => SUCCESS,
+                    super::super::state::RunLogTone::Warning => WARNING,
+                    super::super::state::RunLogTone::Error => DANGER,
+                };
+                let text_tone = match entry.tone {
+                    super::super::state::RunLogTone::Info => None,
+                    super::super::state::RunLogTone::Success => Some(SUCCESS),
+                    super::super::state::RunLogTone::Warning => Some(WARNING),
+                    super::super::state::RunLogTone::Error => Some(DANGER),
                 };
                 column.push(
                     row![
@@ -1481,13 +1484,24 @@ fn log_console<'a>(app: &'a ShellApp) -> Element<'a, Message> {
                             .size(10)
                             .font(fonts::body())
                             .width(Length::Fixed(LOG_TIME_WIDTH))
-                            .style(|_| theme::solid_text(colors::rgb(0x64, 0x74, 0x8B))),
+                            .style(move |theme: &Theme| theme::solid_text(text_muted(theme))),
+                        container(Space::new().width(5.0).height(5.0)).style(move |_| {
+                            container::Style::default()
+                                .background(dot)
+                                .border(iced::Border {
+                                    color: iced::Color::TRANSPARENT,
+                                    width: 0.0,
+                                    radius: border::radius(999),
+                                })
+                        }),
                         text(&entry.text)
                             .size(11)
                             .font(fonts::body())
                             .width(Fill)
                             .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
-                            .style(move |_| theme::solid_text(tone)),
+                            .style(move |theme: &Theme| {
+                                theme::solid_text(text_tone.unwrap_or_else(|| text_muted(theme)))
+                            }),
                     ]
                     .spacing(8)
                     .align_y(Alignment::Center)
@@ -1507,9 +1521,9 @@ fn log_console<'a>(app: &'a ShellApp) -> Element<'a, Message> {
             .height(Fill),
     )
     .width(Fill)
-    .height(Length::Fixed(LOG_CONSOLE_HEIGHT))
-    .padding([9, 14])
-    .style(console_style)
+    .height(Length::Fixed(LOG_PANEL_HEIGHT))
+    .padding([10, 16])
+    .style(card_style)
     .into()
 }
 
@@ -1518,66 +1532,14 @@ fn field_label<'a>(label: &'a str) -> Element<'a, Message> {
         text(label)
             .size(10)
             .font(fonts::semibold())
-            .style(|theme: &Theme| theme::text_muted(theme)),
+            .style(move |theme: &Theme| theme::solid_text(text_muted(theme))),
     )
     .height(Length::Fixed(FIELD_LABEL_HEIGHT))
     .align_y(iced::alignment::Vertical::Center)
     .into()
 }
 
-fn card_style(theme: &Theme) -> container::Style {
-    let dark = is_dark(theme);
-    container::Style::default()
-        .background(if dark {
-            colors::rgb(0x11, 0x18, 0x27)
-        } else {
-            colors::rgb(0xFF, 0xFF, 0xFF)
-        })
-        .border(iced::Border {
-            color: hairline(theme),
-            width: 1.0,
-            radius: border::radius(CARD_RADIUS),
-        })
-        .shadow(iced::Shadow {
-            color: if dark {
-                colors::rgba(0, 0, 0, 0.32)
-            } else {
-                colors::rgba(0x0F, 0x17, 0x2A, 0.03)
-            },
-            offset: iced::Vector::new(0.0, 2.0),
-            blur_radius: 10.0,
-        })
-}
-
-fn hairline(theme: &Theme) -> iced::Color {
-    if is_dark(theme) {
-        colors::rgba(0xFF, 0xFF, 0xFF, 0.08)
-    } else {
-        colors::rgb(0xE3, 0xE7, 0xED)
-    }
-}
-
-fn field_box_style(theme: &Theme) -> container::Style {
-    let dark = is_dark(theme);
-    container::Style::default()
-        .background(if dark {
-            colors::rgb(0x0D, 0x13, 0x20)
-        } else {
-            colors::rgb(0xFF, 0xFF, 0xFF)
-        })
-        .border(iced::Border {
-            color: if dark {
-                colors::rgba(0xFF, 0xFF, 0xFF, 0.10)
-            } else {
-                colors::rgb(0xDF, 0xE4, 0xEB)
-            },
-            width: 1.0,
-            radius: border::radius(10),
-        })
-}
-
 fn field_input_style(theme: &Theme, _status: text_input::Status) -> text_input::Style {
-    let palette = colors::palette(theme);
     text_input::Style {
         background: iced::Background::Color(iced::Color::TRANSPARENT),
         border: iced::Border {
@@ -1585,158 +1547,19 @@ fn field_input_style(theme: &Theme, _status: text_input::Status) -> text_input::
             width: 0.0,
             radius: border::radius(0),
         },
-        icon: palette.muted_text,
-        placeholder: colors::rgb(0x9C, 0xA3, 0xAF),
+        icon: muted_icon(),
+        placeholder: colors::rgba(0x8E, 0x89, 0xAA, 0.85),
         value: if is_dark(theme) {
-            palette.text
+            colors::rgb(0xEF, 0xED, 0xF9)
         } else {
-            colors::rgb(0x0F, 0x17, 0x2A)
+            colors::rgb(0x1B, 0x18, 0x33)
         },
-        selection: colors::rgba(0x10, 0xB9, 0x81, 0.18),
+        selection: colors::rgba(0x6C, 0x5C, 0xE7, 0.20),
     }
 }
 
 fn merged_input_style(theme: &Theme, _status: text_input::Status) -> text_input::Style {
     field_input_style(theme, text_input::Status::Active)
-}
-
-fn secondary_button_style(theme: &Theme, status: button::Status, disabled: bool) -> button::Style {
-    let dark = is_dark(theme);
-    let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-    let (background, border_color) = if disabled {
-        (
-            if dark {
-                colors::rgb(0x12, 0x19, 0x26)
-            } else {
-                colors::rgb(0xF6, 0xF8, 0xFA)
-            },
-            if dark {
-                colors::rgba(0xFF, 0xFF, 0xFF, 0.06)
-            } else {
-                colors::rgb(0xEA, 0xEE, 0xF3)
-            },
-        )
-    } else if hovered {
-        (
-            if dark {
-                colors::rgba(0xFF, 0xFF, 0xFF, 0.08)
-            } else {
-                colors::rgb(0xF3, 0xF6, 0xF9)
-            },
-            if dark {
-                colors::rgba(0xFF, 0xFF, 0xFF, 0.16)
-            } else {
-                colors::rgb(0xCF, 0xD8, 0xE3)
-            },
-        )
-    } else {
-        (
-            if dark {
-                colors::rgb(0x0D, 0x13, 0x20)
-            } else {
-                colors::rgb(0xFF, 0xFF, 0xFF)
-            },
-            if dark {
-                colors::rgba(0xFF, 0xFF, 0xFF, 0.10)
-            } else {
-                colors::rgb(0xDF, 0xE4, 0xEB)
-            },
-        )
-    };
-    button::Style {
-        snap: false,
-        background: Some(iced::Background::Color(background)),
-        text_color: if dark {
-            colors::rgb(0xE6, 0xEA, 0xF2)
-        } else {
-            colors::rgb(0x1E, 0x29, 0x3B)
-        },
-        border: iced::Border {
-            color: border_color,
-            width: 1.0,
-            radius: border::radius(10),
-        },
-        shadow: iced::Shadow::default(),
-    }
-}
-
-fn primary_button_style(
-    theme: &Theme,
-    status: button::Status,
-    enabled: bool,
-    is_scanning: bool,
-) -> button::Style {
-    let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-    let (start_color, end_color) = if !enabled {
-        (
-            colors::rgb(0xA7, 0xB4, 0xC4),
-            colors::rgb(0xB6, 0xC2, 0xD0),
-        )
-    } else if is_scanning {
-        (
-            colors::rgb(0xB4, 0x53, 0x09),
-            colors::rgb(0xD9, 0x77, 0x06),
-        )
-    } else if hovered {
-        (
-            colors::rgb(0x05, 0x96, 0x69),
-            colors::rgb(0x0E, 0xA5, 0x77),
-        )
-    } else {
-        (
-            colors::rgb(0x10, 0xB9, 0x81),
-            colors::rgb(0x05, 0x96, 0x69),
-        )
-    };
-    let gradient = iced::gradient::Linear::new(0.0_f32)
-        .add_stop(0.0, start_color)
-        .add_stop(1.0, end_color);
-    let _ = theme;
-    button::Style {
-        snap: false,
-        background: Some(iced::Background::Gradient(iced::Gradient::Linear(
-            gradient,
-        ))),
-        text_color: iced::Color::WHITE,
-        border: iced::Border {
-            color: iced::Color::TRANSPARENT,
-            width: 0.0,
-            radius: border::radius(10),
-        },
-        shadow: iced::Shadow {
-            color: colors::rgba(0x10, 0xB9, 0x81, 0.28),
-            offset: iced::Vector::new(0.0, 3.0),
-            blur_radius: 10.0,
-        },
-    }
-}
-
-fn row_button_style(theme: &Theme, status: button::Status) -> button::Style {
-    let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-    let dark = is_dark(theme);
-    button::Style {
-        snap: false,
-        background: Some(iced::Background::Color(if hovered {
-            if dark {
-                colors::rgba(0xFF, 0xFF, 0xFF, 0.04)
-            } else {
-                colors::rgb(0xF8, 0xFA, 0xFC)
-            }
-        } else {
-            iced::Color::TRANSPARENT
-        })),
-        text_color: colors::palette(theme).text,
-        border: iced::Border {
-            color: iced::Color::TRANSPARENT,
-            width: 0.0,
-            radius: border::radius(0),
-        },
-        shadow: iced::Shadow::default(),
-    }
-}
-
-fn muted_icon() -> iced::Color {
-    colors::rgb(0x94, 0xA3, 0xB8)
 }
 
 fn username_label(lang: AppLanguage) -> &'static str {
@@ -1774,6 +1597,7 @@ fn localized(lang: AppLanguage, chinese: &'static str, english: &'static str) ->
     }
 }
 
-fn is_dark(theme: &Theme) -> bool {
-    colors::palette(theme).card == colors::DARK.card
+#[allow(dead_code)]
+fn _style_refs() {
+    let _ = (style::ACCENT, surface_soft as fn(&Theme) -> iced::Color, white_spinner_tone);
 }

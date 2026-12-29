@@ -14,6 +14,7 @@ pub enum VisualScene {
     Verifying,
     SelectedDevice,
     Results,
+    ResultsDark,
     NetworkDropdown,
     UserDropdown,
     RustDeskCredential,
@@ -26,13 +27,14 @@ pub enum VisualScene {
 }
 
 impl VisualScene {
-    pub const MINIMAL_SET: [Self; 15] = [
+    pub const MINIMAL_SET: [Self; 16] = [
         Self::Idle,
         Self::DarkMode,
         Self::Scanning,
         Self::Verifying,
         Self::SelectedDevice,
         Self::Results,
+        Self::ResultsDark,
         Self::NetworkDropdown,
         Self::UserDropdown,
         Self::RustDeskCredential,
@@ -56,6 +58,7 @@ impl VisualScene {
             "verifying" => Some(Self::Verifying),
             "selected-device" => Some(Self::SelectedDevice),
             "results" => Some(Self::Results),
+            "results-dark" => Some(Self::ResultsDark),
             "network-dropdown" => Some(Self::NetworkDropdown),
             "user-dropdown" => Some(Self::UserDropdown),
             "rustdesk-credential" => Some(Self::RustDeskCredential),
@@ -77,6 +80,7 @@ impl VisualScene {
             Self::Verifying => "verifying.png",
             Self::SelectedDevice => "selected-device.png",
             Self::Results => "results.png",
+            Self::ResultsDark => "results-dark.png",
             Self::NetworkDropdown => "network-dropdown.png",
             Self::UserDropdown => "user-dropdown.png",
             Self::RustDeskCredential => "rustdesk-credential.png",
@@ -107,7 +111,7 @@ impl VisualCheckConfig {
         } else {
             let scene = VisualScene::parse(scene_arg).ok_or_else(|| {
                 format!(
-                    "invalid scene `{scene_arg}`; expected idle|dark-mode|scanning|verifying|selected-device|results|network-dropdown|user-dropdown|rustdesk-credential|help-modal|help-modal-dark|docker-modal|credential-modal|credential-editing|history-modal|all"
+                    "invalid scene `{scene_arg}`; expected idle|dark-mode|scanning|verifying|selected-device|results|results-dark|network-dropdown|user-dropdown|rustdesk-credential|help-modal|help-modal-dark|docker-modal|credential-modal|credential-editing|history-modal|all"
                 )
             })?;
             vec![scene]
@@ -335,6 +339,37 @@ pub fn scene_preset(scene: VisualScene, credentials: &[Credential]) -> VisualSce
             VisualScenePreset {
                 language,
                 dark_mode: false,
+                networks: base_networks.clone(),
+                selected_network_id: base_selected_network_id.clone(),
+                network_dropdown_open: false,
+                user_dropdown_open: false,
+                is_scanning: false,
+                is_refreshing_networks: false,
+                is_verifying: false,
+                has_scanned: true,
+                scan_progress: None,
+                devices,
+                selected_device_id: None,
+                verify_progress: None,
+                selected_username: default_selected_username.clone(),
+                ssh_username: default_ssh_username.clone(),
+                password: default_password.clone(),
+                vnc_enabled: false,
+                vnc_user: String::new(),
+                vnc_password: String::new(),
+                modal: VisualModalPreset::None,
+                editing_credential_username: None,
+                new_credential_username: String::new(),
+                new_credential_password: String::new(),
+                connection_status: None,
+                notice: None,
+            }
+        }
+        VisualScene::ResultsDark => {
+            let devices = sample_devices();
+            VisualScenePreset {
+                language,
+                dark_mode: true,
                 networks: base_networks.clone(),
                 selected_network_id: base_selected_network_id.clone(),
                 network_dropdown_open: false,

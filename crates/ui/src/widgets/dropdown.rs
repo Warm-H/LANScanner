@@ -7,7 +7,7 @@ use crate::theme::{
     icons::{self, Glyph},
 };
 
-pub const TRIGGER_HEIGHT: f32 = 38.0;
+pub const TRIGGER_HEIGHT: f32 = 40.0;
 pub const MENU_GAP: f32 = 8.0;
 pub const MENU_MAX_HEIGHT: f32 = 232.0;
 const MENU_ITEM_ESTIMATED_HEIGHT: f32 = 62.0;
@@ -168,7 +168,7 @@ where
         is_disabled,
     ))
     .width(Fill)
-    .padding([9, 10])
+    .padding([10, 10])
     .style(move |theme: &Theme, status| theme::styles::dropdown_trigger(theme, status, is_open));
 
     if let Some(message) = on_toggle {
@@ -426,7 +426,7 @@ where
 
     let title = text(display_title)
         .font(fonts::body())
-        .size(13)
+        .size(12)
         .width(Fill)
         .wrapping(iced::widget::text::Wrapping::None)
         .style(move |theme: &Theme| {
