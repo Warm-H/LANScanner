@@ -294,7 +294,7 @@
       <div class="brand">
         <div class="brand-logo">${ic('scan', 18)}</div>
         <span class="brand-name">LANScanner</span>
-        <span class="brand-ver">0.8.0 · Fast</span>
+        <span class="brand-ver">0.9.0 · Fast</span>
       </div>
       <nav class="nav">
         ${navBtn('scan', 'scan', t('扫描', 'Scan'))}
