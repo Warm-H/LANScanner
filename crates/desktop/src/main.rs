@@ -84,6 +84,7 @@ fn main() {
     let mut demo: Option<String> = None;
     let mut shot: Option<String> = None;
     let mut shot_delay_ms: u64 = 2200;
+    let mut relaunch_delay_ms: u64 = 0;
     let mut index = 1;
     while index < args.len() {
         match args[index].as_str() {
@@ -103,9 +104,17 @@ fn main() {
                 shot_delay_ms = args[index + 1].parse().unwrap_or(2200);
                 index += 1;
             }
+            "--relaunch-delay" if index + 1 < args.len() => {
+                relaunch_delay_ms = args[index + 1].parse::<u64>().unwrap_or(0).min(10_000);
+                index += 1;
+            }
             _ => {}
         }
         index += 1;
+    }
+
+    if relaunch_delay_ms > 0 {
+        std::thread::sleep(std::time::Duration::from_millis(relaunch_delay_ms));
     }
 
     std::thread::spawn(update::cleanup_old_binary);

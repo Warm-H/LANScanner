@@ -30,6 +30,7 @@
       demoInit: false,
       updateOpen: false,
       lastUpdateStatus: '',
+      lastNotifiedUpdateVersion: '',
     },
   };
 
@@ -294,7 +295,7 @@
       <div class="brand">
         <div class="brand-logo">${ic('scan', 18)}</div>
         <span class="brand-name">LANScanner</span>
-        <span class="brand-ver">0.9.0 · Fast</span>
+        <span class="brand-ver">0.9.1 · Fast</span>
       </div>
       <nav class="nav">
         ${navBtn('scan', 'scan', t('扫描', 'Scan'))}
@@ -1003,7 +1004,11 @@
       body = `
         <div class="update-state ok">${ic('circle-check', 16)}<span>${t('当前已是最新版本', 'You are on the latest version')} v${esc(current)}${remoteHint}</span></div>
         ${u.check_source ? `<div class="update-source">${t('检查源', 'Checked via')}: ${esc(u.check_source)}</div>` : ''}
-        <div class="update-actions"><div class="update-spacer"></div><button class="btn-sm ghost" data-act="update-close">${t('关闭', 'Close')}</button></div>`;
+        <div class="update-actions">
+          <button class="btn-sm soft" data-act="update-retry">${ic('refresh', 14)} ${t('重新检查', 'Check again')}</button>
+          <div class="update-spacer"></div>
+          <button class="btn-sm ghost" data-act="update-close">${t('关闭', 'Close')}</button>
+        </div>`;
     } else if (status === 'error') {
       body = `
         <div class="update-state err">${ic('circle-alert', 16)}<span>${esc(u.error || t('检查更新失败', 'Update check failed'))}</span></div>
@@ -1023,6 +1028,19 @@
         </div>`;
     }
 
+    const autoCheck = u.auto_check !== false;
+    const lastChecked = u.last_checked_at
+      ? `${t('上次自动/手动检查', 'Last checked')} ${esc(u.last_checked_at)}`
+      : t('启动时及每 30 分钟静默检测新版本', 'Silently checks on startup and every 30 min');
+    const autoRow = `
+      <div class="update-auto-row">
+        <div class="text">
+          <div class="title">${t('自动检测更新', 'Auto-check for updates')}</div>
+          <div class="sub">${lastChecked}</div>
+        </div>
+        <button class="switch ${autoCheck ? 'on' : ''}" data-act="update-toggle-auto" ${locked ? 'disabled' : ''} aria-label="Auto-check updates"></button>
+      </div>`;
+
     return `
       <div class="backdrop center anim" data-act="backdrop" data-target="update">
         <div class="modal update-modal" data-stop="1">
@@ -1032,7 +1050,7 @@
             <div class="grow"></div>
             ${locked ? '' : `<button class="icon-btn" data-act="update-close">${ic('x', 18)}</button>`}
           </div>
-          <div class="modal-body">${body}</div>
+          <div class="modal-body">${body}${autoRow}</div>
         </div>
       </div>`;
   }
@@ -1288,10 +1306,15 @@
     }
     const upd = s.update || {};
     const updStatus = upd.status || 'idle';
+    const updVersion = upd.latest || '';
+    if (updStatus === 'available' && updVersion && updVersion !== ui.lastNotifiedUpdateVersion) {
+      ui.lastNotifiedUpdateVersion = updVersion;
+      ui.updateOpen = true;
+    }
     if (updStatus !== ui.lastUpdateStatus) {
       const prev = ui.lastUpdateStatus;
       ui.lastUpdateStatus = updStatus;
-      if (updStatus === 'available' && prev !== 'available') {
+      if (updStatus === 'available' && prev !== 'available' && !updVersion) {
         ui.updateOpen = true;
       } else if (updStatus === 'up_to_date') {
         pushToast('info', `${t('当前已是最新版本', 'Already up to date')} v${upd.current || ''}`);
@@ -1313,8 +1336,15 @@
       ui.prefsSynced = true;
       const savedPorts = loadPref('ls-ports', '');
       const savedConc = loadPref('ls-concurrency', '');
+      const savedAutoUpd = loadPref('ls-auto-update', '');
       if (savedPorts && savedPorts !== s.ports) send({ cmd: 'set_ports', value: savedPorts });
       if (savedConc && savedConc !== s.concurrency) send({ cmd: 'set_concurrency', value: savedConc });
+      if (savedAutoUpd === '0' || savedAutoUpd === '1') {
+        const want = savedAutoUpd === '1';
+        if (s.update && s.update.auto_check !== want) {
+          send({ cmd: 'set_auto_check_update', value: want });
+        }
+      }
     }
     render();
   };
@@ -1361,6 +1391,13 @@
         ui.lastUpdateStatus = 'checking';
         send({ cmd: 'check_update' });
         render();
+        break;
+      }
+      case 'update-toggle-auto': {
+        const cur = !(s.update && s.update.auto_check === false);
+        const next = !cur;
+        savePref('ls-auto-update', next ? '1' : '0');
+        send({ cmd: 'set_auto_check_update', value: next });
         break;
       }
       case 'update-install': {

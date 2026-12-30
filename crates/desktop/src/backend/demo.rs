@@ -316,6 +316,7 @@ impl App {
             downloaded: 0,
             total: None,
             error: None,
+            ..UpdateState::default()
         };
     }
 }

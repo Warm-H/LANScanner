@@ -477,9 +477,27 @@ pub fn verify_sha256(path: &Path, expected: &str) -> Result<(), String> {
     }
 }
 
+/// Strips the Windows extended-length verbatim prefix (`\\?\` / `\\?\UNC\`)
+/// returned by `Path::canonicalize`, which `cmd` / `ShellExecute` and some
+/// Windows APIs reject as an invalid network path.
+fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(raw) = path.to_str() {
+            if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+                return PathBuf::from(format!(r"\\{rest}"));
+            }
+            if let Some(rest) = raw.strip_prefix(r"\\?\") {
+                return PathBuf::from(rest);
+            }
+        }
+    }
+    path
+}
+
 fn current_exe_path() -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|error| format!("无法定位当前程序路径: {error}"))?;
-    Ok(exe.canonicalize().unwrap_or(exe))
+    Ok(strip_verbatim_prefix(exe.canonicalize().unwrap_or(exe)))
 }
 
 fn sibling_path(exe: &Path, suffix: &str) -> PathBuf {
@@ -518,24 +536,18 @@ pub fn apply_update(staged_binary: &Path) -> Result<PathBuf, String> {
 /// Schedules the freshly installed executable to start shortly after this
 /// process exits. Waiting avoids two instances competing for the WebView2 user
 /// data folder while the old window is still alive.
+///
+/// Spawns the new binary directly with `--relaunch-delay` instead of going
+/// through `cmd /C start`, avoiding `\\?\` verbatim-path failures and shell
+/// metacharacter issues (spaces, parentheses like `LANScanner (1).exe`, `&`,
+/// `%`, non-ASCII directory names).
 pub fn restart_app(exe: &Path) {
-    #[cfg(windows)]
-    {
-        let script = format!(
-            "ping -n 3 127.0.0.1 >nul & start \"\" \"{}\"",
-            exe.display()
-        );
-        let mut command = std::process::Command::new("cmd");
-        command.args(["/C", &script]);
-        platform::process::hide_console_window(&mut command);
-        let _ = command.spawn();
-    }
+    let clean_exe = strip_verbatim_prefix(exe.to_path_buf());
+    let mut command = std::process::Command::new(&clean_exe);
+    command.arg("--relaunch-delay").arg("1500");
     #[cfg(not(windows))]
-    {
-        let mut command = std::process::Command::new(exe);
-        platform::process::hide_console_window(&mut command);
-        let _ = command.spawn();
-    }
+    platform::process::hide_console_window(&mut command);
+    let _ = command.spawn();
 }
 
 /// Removes the `<exe>.old` backup left behind by a previous self-update.
@@ -698,5 +710,26 @@ mod tests {
         assert_eq!(staged.extension().and_then(|ext| ext.to_str()), Some("new"));
         let exe = current_exe_path().expect("exe path");
         assert_eq!(sibling_path(&exe, ".new"), staged);
+        #[cfg(windows)]
+        assert!(!exe.to_string_lossy().starts_with(r"\\?\"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn strips_windows_verbatim_prefixes() {
+        assert_eq!(
+            strip_verbatim_prefix(PathBuf::from(
+                r"\\?\C:\Users\Yabo\Desktop\LANScanner (1).exe"
+            )),
+            PathBuf::from(r"C:\Users\Yabo\Desktop\LANScanner (1).exe")
+        );
+        assert_eq!(
+            strip_verbatim_prefix(PathBuf::from(r"\\?\UNC\server\share\LANScanner.exe")),
+            PathBuf::from(r"\\server\share\LANScanner.exe")
+        );
+        assert_eq!(
+            strip_verbatim_prefix(PathBuf::from(r"C:\Apps\LANScanner.exe")),
+            PathBuf::from(r"C:\Apps\LANScanner.exe")
+        );
     }
 }

@@ -27,6 +27,8 @@ impl App {
             "downloaded": self.update.downloaded,
             "total": self.update.total,
             "error": self.update.error,
+            "auto_check": self.update.auto_check,
+            "last_checked_at": self.update.last_checked_at,
         });
         let networks: Vec<Value> = self
             .networks

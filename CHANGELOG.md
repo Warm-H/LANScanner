@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.9.1] - 2026-12-30
+
+### Added
+
+- Automatic update checking on startup and every 30 minutes in the background while the app stays open, with a persistent "Auto-check for updates" toggle and last-checked timestamp inside the update dialog.
+
+### Fixed
+
+- Fixed Windows self-update restart showing `\\` ("The network path was not found"): stripped the `\\?\` / `\\?\UNC\` verbatim prefix returned by `Path::canonicalize` and replaced `cmd /C start` with direct child-process launch using `--relaunch-delay 1500`, also avoiding shell parsing issues with spaces, parentheses (`LANScanner (1).exe`), or non-ASCII paths.
+
 ## [0.9.0] - 2026-12-30
 
 ### Changed

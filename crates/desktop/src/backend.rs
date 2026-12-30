@@ -122,6 +122,9 @@ pub enum Ev {
     UpdateInstalled(Result<PathBuf, String>),
 }
 
+const AUTO_UPDATE_INITIAL_DELAY: Duration = Duration::from_secs(2);
+const AUTO_UPDATE_INTERVAL: Duration = Duration::from_secs(30 * 60);
+
 /// State of the GitHub release update check / self-update flow.
 #[derive(Debug, Clone)]
 struct UpdateState {
@@ -133,6 +136,12 @@ struct UpdateState {
     downloaded: u64,
     total: Option<u64>,
     error: Option<String>,
+    /// Whether automatic update checks (on startup & periodically) are enabled.
+    auto_check: bool,
+    /// Prevents overlapping silent background checks.
+    auto_check_in_flight: bool,
+    /// Local `HH:MM:SS` timestamp of the last successful check.
+    last_checked_at: Option<String>,
 }
 
 impl Default for UpdateState {
@@ -144,6 +153,9 @@ impl Default for UpdateState {
             downloaded: 0,
             total: None,
             error: None,
+            auto_check: true,
+            auto_check_in_flight: false,
+            last_checked_at: None,
         }
     }
 }
@@ -340,19 +352,13 @@ impl App {
             self.refresh_networks();
             self.push_state_now();
             connect::prewarm_tool_paths(&self.app_paths, &self.launch_caches);
-            // Silent check after startup: only surfaces to the user when a newer
-            // release is available; failures stay quiet.
-            let ev_tx = self.ev_tx.clone();
-            tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_secs(2)).await;
-                let result = tokio::task::spawn_blocking(update::fetch_latest)
-                    .await
-                    .map_err(|error| error.to_string())
-                    .and_then(|result| result);
-                let _ = ev_tx.send(Ev::UpdateChecked(result, false));
-            });
         }
         let mut ticker = tokio::time::interval(Duration::from_millis(50));
+        let mut auto_update_ticker = tokio::time::interval_at(
+            tokio::time::Instant::now() + AUTO_UPDATE_INITIAL_DELAY,
+            AUTO_UPDATE_INTERVAL,
+        );
+        auto_update_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 cmd = cmd_rx.recv() => {
@@ -362,6 +368,11 @@ impl App {
                     }
                 }
                 Some(ev) = ev_rx.recv() => self.handle_event(ev),
+                _ = auto_update_ticker.tick(), if !self.demo_mode => {
+                    if self.update.auto_check {
+                        self.start_background_update_check();
+                    }
+                }
                 _ = ticker.tick() => {
                     if self.dirty && self.last_push.elapsed() >= Duration::from_millis(40) {
                         self.push_state_now();
@@ -438,6 +449,11 @@ impl App {
         match cmd.as_str() {
             "ready" => self.push_state_now(),
             "check_update" => self.start_update_check(true),
+            "set_auto_check_update" => {
+                if let Some(enabled) = value.get("value").and_then(Value::as_bool) {
+                    self.set_auto_check_update(enabled);
+                }
+            }
             "install_update" => self.start_update_install(),
             "refresh_networks" => {
                 self.refresh_networks();
@@ -1424,8 +1440,8 @@ impl App {
     // ------------------------------------------------------------------
 
     /// Checks the latest GitHub release. Manual checks surface errors and an
-    /// "up to date" result; the automatic startup check stays silent unless a
-    /// newer version exists.
+    /// "up to date" result; automatic startup & periodic checks stay silent
+    /// unless a newer version exists.
     fn start_update_check(&mut self, manual: bool) {
         if matches!(
             self.update.status,
@@ -1447,26 +1463,67 @@ impl App {
         });
     }
 
+    /// Runs a silent background check without spinning the top-bar update icon
+    /// or disrupting an already-available update prompt.
+    fn start_background_update_check(&mut self) {
+        if self.update.auto_check_in_flight
+            || matches!(
+                self.update.status,
+                "checking" | "downloading" | "restarting"
+            )
+        {
+            return;
+        }
+        self.update.auto_check_in_flight = true;
+        let ev_tx = self.ev_tx.clone();
+        tokio::spawn(async move {
+            let result = tokio::task::spawn_blocking(update::fetch_latest)
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result);
+            let _ = ev_tx.send(Ev::UpdateChecked(result, false));
+        });
+    }
+
+    fn set_auto_check_update(&mut self, enabled: bool) {
+        if self.update.auto_check == enabled {
+            return;
+        }
+        self.update.auto_check = enabled;
+        self.mark_dirty();
+        if enabled && !self.demo_mode && self.update.last_checked_at.is_none() {
+            self.start_background_update_check();
+        }
+    }
+
     fn handle_update_checked(&mut self, result: Result<update::ReleaseInfo, String>, manual: bool) {
+        if !manual {
+            self.update.auto_check_in_flight = false;
+        }
+        if matches!(self.update.status, "downloading" | "restarting") {
+            return;
+        }
         match result {
             Ok(info) => {
                 let newer = update::is_newer(&info.version, update::current_version());
+                self.update.last_checked_at =
+                    Some(chrono::Local::now().format("%H:%M:%S").to_string());
                 self.update.info = Some(info);
                 self.update.error = None;
                 self.update.status = if newer {
                     "available"
-                } else if manual {
+                } else if manual || self.update.status == "up_to_date" {
                     "up_to_date"
                 } else {
                     "idle"
                 };
             }
             Err(error) => {
-                self.update.info = None;
                 if manual {
+                    self.update.info = None;
                     self.update.status = "error";
                     self.update.error = Some(error);
-                } else {
+                } else if self.update.status != "available" {
                     self.update.status = "idle";
                 }
             }
