@@ -82,6 +82,7 @@
     target: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
     code: '<path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/>',
     monitor: '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/>',
+    'screen-share': '<path d="M13 3H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-3"/><path d="M8 21h8"/><path d="M12 17v4"/><path d="m17 8 5-5"/><path d="M17 3h5v5"/>',
     laptop: '<path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/>',
     container: '<path d="M22 7.7c0-.6-.4-1.2-.8-1.5l-6.3-3.9a1.72 1.72 0 0 0-1.7 0l-10.3 6c-.5.2-.9.8-.9 1.4v6.6c0 .5.4 1.2.8 1.5l6.3 3.9a1.72 1.72 0 0 0 1.7 0l10.3-6c.5-.3.9-.9.9-1.5z"/><path d="M10 21.9V14L2.1 9.1"/><path d="m10 14 11.9-6.9"/><path d="M14 19.8v-8.1"/><path d="M18 17.5V9.4"/>',
     desktop: '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/>',
@@ -271,7 +272,7 @@
       <div class="brand">
         <div class="brand-logo">${ic('scan', 18)}</div>
         <span class="brand-name">LANScanner</span>
-        <span class="brand-ver">0.6</span>
+        <span class="brand-ver">0.6.1</span>
       </div>
       <nav class="nav">
         ${navBtn('scan', 'scan', t('扫描', 'Scan'))}
@@ -847,6 +848,7 @@
     const launchers = [
       { key: 'shell', label: 'Shell', icon: 'terminal', color: '#7c3aed', bg: 'rgba(124,58,237,.12)' },
       { key: 'vscode', label: 'VS Code', icon: 'code', color: '#2563eb', bg: 'rgba(37,99,235,.12)' },
+      { key: 'rdp', label: 'RDP', icon: 'screen-share', color: '#0284c7', bg: 'rgba(2,132,199,.12)', hint: t('使用当前用户名/密码通过 Windows 远程桌面连接（mstsc）', 'Connect with Windows Remote Desktop (mstsc) using the current username/password') },
       { key: 'vnc', label: 'VNC Viewer', icon: 'monitor', color: '#059669', bg: 'rgba(5,150,105,.12)' },
       { key: 'mobaxterm', label: 'MobaXterm', icon: 'laptop', color: '#ea580c', bg: 'rgba(234,88,12,.12)' },
       { key: 'docker', label: 'Docker', icon: 'container', color: '#0891b2', bg: 'rgba(8,145,178,.12)' },
@@ -893,7 +895,7 @@
               <div class="section-label">${t('快速连接', 'Quick connect')}</div>
               <div class="launcher-grid">
                 ${launchers.map(l => `
-                  <button class="launcher ${activeKey === l.key ? 'active' : ''}" data-act="launch" data-ip="${esc(d.ip)}" data-tool="${l.key}" ${busy || !d.ssh_open ? 'disabled' : ''}>
+                  <button class="launcher ${activeKey === l.key ? 'active' : ''}" data-act="launch" data-ip="${esc(d.ip)}" data-tool="${l.key}" ${busy || !d.ssh_open ? 'disabled' : ''}${l.hint ? ` title="${esc(l.hint)}"` : ''}>
                     <span class="l-ico" style="color:${l.color};background:${l.bg}">${ic(l.icon, 16)}</span>
                     <span>${activeKey === l.key ? t('连接中…', 'Connecting…') : l.label}</span>
                   </button>`).join('')}
@@ -920,7 +922,8 @@
             ${step(1, t('选择要扫描的网卡，确认目标网段（CIDR 格式）、端口与并发数。', 'Pick an adapter and confirm the target subnet (CIDR), ports and worker count.'))}
             ${step(2, t('在「用户名」「密码」中填写 SSH 凭据（逗号分隔多个），也可点用户名右侧箭头选择已保存的凭据。', 'Fill in SSH credentials (comma-separated for multiple values), or pick a saved one from the arrow menu.'))}
             ${step(3, t('点击「开始扫描」。端口扫描完成后，填写了用户名的设备会自动尝试验证。', 'Click “Start scan”. Once the port sweep finishes, hosts with a username will be verified automatically.'))}
-            ${step(4, t('点击设备卡片查看详情，在右侧面板一键启动 Shell、VS Code、VNC、MobaXterm、Docker 或 RustDesk。', 'Open a device to launch Shell, VS Code, VNC, MobaXterm, Docker or RustDesk from the detail panel.'))}
+            ${step(4, t('点击设备卡片查看详情，在右侧面板一键启动 Shell、VS Code、RDP、VNC、MobaXterm、Docker 或 RustDesk。', 'Open a device to launch Shell, VS Code, RDP, VNC, MobaXterm, Docker or RustDesk from the detail panel.'))}
+            <div class="help-tip">${t('RDP：调用 Windows 自带远程桌面（mstsc.exe），使用当前已验证或填写的用户名和密码自动登录；若目标 Windows 账户不同，远程桌面会提示重新输入。', 'RDP launches Windows Remote Desktop (mstsc.exe) with the verified or entered username and password. If the target Windows account differs, Remote Desktop will prompt for credentials.')}</div>
             <div class="help-tip">${t('RustDesk 直连：在「凭据」页打开 RustDesk 凭证并填写密码，目标设备需已运行 RustDesk 且开启 Direct IP（端口 21118）。', 'RustDesk direct IP: enable the RustDesk credential on the Credentials page. The target must run RustDesk with Direct IP (port 21118) enabled.')}</div>
             <button class="btn-sm soft" style="align-self:flex-start" data-act="open-url" data-url="https://github.com/Warm-H/LANScanner">${ic('github', 14)} GitHub</button>
           </div>

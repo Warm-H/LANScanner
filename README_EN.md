@@ -3,7 +3,7 @@
 </p>
 <h1 align="center"><img src="./picture/lanscanner-readme.png" alt="LANScanner logo" width="55" align="absmiddle" /> LANScanner</h1>
 
-**Discover local network devices, verify SSH connections, and launch Terminal, VS Code, MobaXterm, VNC, or RustDesk with a single click.**
+**Discover local network devices, verify SSH connections, and launch Terminal, VS Code, RDP, MobaXterm, VNC, or RustDesk with a single click.**
 
 LANScanner is more than just a LAN scanner. It streamlines finding devices, confirming connectivity, and launching them with a familiar tool into one seamless desktop workflow, eliminating the need to manually check IPs, test ports, repeatedly enter credentials, and switch between applications.
 
@@ -11,7 +11,7 @@ If you frequently switch between development boards, minicomputers, Raspberry Pi
 
 ### Why Choose LANScanner?
 
-- 🚀 **One-Click Remote Access:** After scanning for devices, launch Terminal, VS Code, MobaXterm, VNC, or RustDesk directly from the app without manually copying IP addresses.
+- 🚀 **One-Click Remote Access:** After scanning for devices, launch Terminal, VS Code, RDP (Windows Remote Desktop), MobaXterm, VNC, or RustDesk directly from the app without manually copying IP addresses.
 - 🔐 **Fast Connection After Verification:** After successful SSH credential verification, connections can be initiated directly from within the application, reducing repetitive input and switching between credentials.
 - ⚡ **Lightning-Fast Experience:** Built on Rust, both LAN scanning and UI feedback stay snappy. Adapter detection runs in the background at startup so the window never sits blank.
 - 🗂 **SSH Credential Management:** Frequently used usernames and passwords can be centrally stored and managed, and several usernames can be multi-selected for verification at once.
@@ -55,7 +55,8 @@ Only Windows builds are published for now; macOS / Linux users can build from so
 
 6. **Connect to a device:**
    - The device list ranks recently connected and verified hosts first, followed by other SSH-reachable hosts.
-   - Click a device card to open its detail drawer, then launch Terminal, VS Code, MobaXterm, VNC, or RustDesk with one click — or enter a Docker container on that host.
+   - Click a device card to open its detail drawer, then launch Terminal, VS Code, RDP, MobaXterm, VNC, or RustDesk with one click — or enter a Docker container on that host.
+   - RDP uses the built-in Windows Remote Desktop client (`mstsc.exe`) with the verified or entered username and password. If the target Windows account differs, Remote Desktop will prompt for credentials.
    - Scan results are kept on the History page with comparison and CSV export; the Credentials page stores usernames/passwords and RustDesk credentials.
 
    <p align="center"><img src="./picture/ui-credentials.jpg" alt="Credentials page" /></p>

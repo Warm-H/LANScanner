@@ -557,6 +557,8 @@ body[data-theme="dark"] .stat-icon.violet { background: rgba(167, 139, 250, 0.14
 .banner-box { font-family: "Cascadia Code", "Consolas", monospace; font-size: 11.5px; color: var(--text-2); background: var(--surface-2); border-radius: 11px; padding: 10px 12px; word-break: break-all; line-height: 1.5; }
 .section-label { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
 .launcher-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+/* When the launcher count isn't a multiple of 3, let the last lone button span the row. */
+.launcher-grid > .launcher:last-child:nth-child(3n + 1) { grid-column: 1 / -1; flex-direction: row; gap: 10px; height: 54px; }
 .launcher {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px;
   height: 78px; border-radius: 13px; background: var(--surface-2); border: 1px solid var(--border);

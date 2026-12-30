@@ -6,6 +6,7 @@
 mod backend;
 mod connect;
 mod data;
+mod rdp;
 
 use std::borrow::Cow;
 use tao::dpi::{LogicalSize, PhysicalPosition};

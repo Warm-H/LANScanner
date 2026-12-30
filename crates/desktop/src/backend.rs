@@ -1572,6 +1572,10 @@ impl App {
                 .lang
                 .t("正在启动终端连接", "Launching shell connection")
                 .to_owned(),
+            "rdp" => self
+                .lang
+                .t("正在启动远程桌面连接", "Launching Remote Desktop")
+                .to_owned(),
             "rustdesk" => self
                 .lang
                 .t(

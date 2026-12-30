@@ -306,6 +306,33 @@ pub async fn launch_tool(
                     .to_owned())
             }
         }
+        "rdp" => {
+            // mstsc takes the address plus an optional .rdp file with the
+            // username and DPAPI-protected password, so no SSH auth is needed.
+            let outcome = crate::rdp::launch_rdp(
+                &ctx.device_ip,
+                Some(ctx.username.as_str()),
+                ctx.password.as_deref(),
+            )
+            .map_err(|error| {
+                format!(
+                    "{}: {error}",
+                    lang.t("启动远程桌面失败", "Failed to launch Remote Desktop")
+                )
+            })?;
+            if outcome.password_embedded {
+                Ok(lang
+                    .t("已启动远程桌面连接", "Remote Desktop connection launched")
+                    .to_owned())
+            } else {
+                Ok(lang
+                    .t(
+                        "已启动远程桌面，请在窗口中输入密码",
+                        "Remote Desktop launched; enter the password in the window",
+                    )
+                    .to_owned())
+            }
+        }
         "rustdesk" => {
             let (path, probe) = tokio::join!(
                 resolve_tool_path(app_paths, ToolKind::RustDesk, caches),

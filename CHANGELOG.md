@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.6.1] - 2026-12-30
+
+### Added
+
+- RDP quick-connect launcher in the device drawer: starts Windows Remote Desktop (`mstsc.exe`) and passes the verified/entered username and a DPAPI-protected password through a temporary UTF-16LE `.rdp` file (cleaned up automatically). On non-Windows hosts it reports a clear "Windows only" message.
+
 ## [0.6.0] - 2026-12-29
 
 ### Added

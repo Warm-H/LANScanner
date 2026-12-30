@@ -3,7 +3,7 @@
 </p>
 <h1 align="center"><img src="./picture/lanscanner-readme.png" alt="LANScanner logo" width="55" align="absmiddle" /> LANScanner</h1>
 
-**发现局域网设备，验证 SSH，并一键打开 VS Code、终端、VNC 或 RustDesk。**
+**发现局域网设备，验证 SSH，并一键打开 VS Code、终端、RDP、VNC 或 RustDesk。**
 
 LANScanner 不只是一个局域网扫描器。它把“找设备、确认能不能连、用熟悉的工具打开它”串成一条顺手的桌面流程，省去手动查 IP、试端口、反复输凭据和来回切应用。
 
@@ -11,7 +11,7 @@ LANScanner 不只是一个局域网扫描器。它把“找设备、确认能不
 
 ### 为什么选择 LANScanner？
 
-- 🚀 **一键远程：** 扫描到设备后，应用内可直接拉起终端、VS Code、MobaXterm、VNC 或 RustDesk，不用手动复制 IP 地址。
+- 🚀 **一键远程：** 扫描到设备后，应用内可直接拉起终端、VS Code、RDP（Windows 远程桌面）、MobaXterm、VNC 或 RustDesk，不用手动复制 IP 地址。
 - 🔐 **验证通过后快速连接：** SSH 凭证验证成功后，可直接从应用内发起连接，免密直接登录上述远程软件，减少重复输入和来回换。
 - ⚡ **体验快如闪电：** 基于 Rust 构建，局域网扫描与界面反馈都保持轻快；启动时网卡探测在后台进行，窗口不会空等。
 - 🗂 **SSH 凭证管理：** 常用用户名、密码可集中保存和管理，支持多选同时验证多个用户的凭据。
@@ -55,7 +55,8 @@ LANScanner 不只是一个局域网扫描器。它把“找设备、确认能不
 
 6. **连接设备：**
    - 设备列表会把最近连接成功、验证通过、SSH 可达的主机排在前面。
-   - 点击设备卡片打开详情抽屉，即可一键用终端、VS Code、MobaXterm、VNC 或 RustDesk 连接，也可以直接进入设备上的 Docker 容器。
+   - 点击设备卡片打开详情抽屉，即可一键用终端、VS Code、RDP、MobaXterm、VNC 或 RustDesk 连接，也可以直接进入设备上的 Docker 容器。
+   - RDP 调用 Windows 自带的远程桌面（`mstsc.exe`），使用当前已验证或填写的用户名和密码自动登录；若目标 Windows 账户不同，远程桌面会提示重新输入。
    - 扫描结果会保存在「历史」页，支持对比与 CSV 导出；「凭据」页用于管理用户名密码与 RustDesk 凭据。
 
    <p align="center"><img src="./picture/ui-credentials.jpg" alt="Credentials page" /></p>

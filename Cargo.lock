@@ -1850,7 +1850,7 @@ dependencies = [
 
 [[package]]
 name = "lanscanner-core"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "ipnet",
  "russh",
@@ -1860,7 +1860,7 @@ dependencies = [
 
 [[package]]
 name = "lanscanner-desktop"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "chrono",
  "image",
@@ -1880,7 +1880,7 @@ dependencies = [
 
 [[package]]
 name = "lanscanner-platform"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "lanscanner-core",
  "sys-locale",
