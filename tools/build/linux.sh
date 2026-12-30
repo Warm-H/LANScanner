@@ -2,36 +2,50 @@
 
 set -euo pipefail
 
-TARGET_TRIPLE="x86_64-unknown-linux-gnu"
 ARTIFACT_NAME="LANScanner"
-APPIMAGE_ID="lanscanner"
-APPIMAGE_NAME="LANScanner-linux-x86_64.AppImage"
-LINUXDEPLOY_CHANNEL="${LINUXDEPLOY_CHANNEL:-continuous}"
+APP_ID="lanscanner"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
-BUILD_TOOLS_ROOT="${PROJECT_ROOT}/.build-tools/linux-gnu"
+HOST_ARCH="$(uname -m)"
+case "${HOST_ARCH}" in
+    x86_64|amd64)
+        TARGET_TRIPLE="x86_64-unknown-linux-gnu"
+        ARCH_LABEL="x86_64"
+        DEB_ARCH="amd64"
+        ;;
+    aarch64|arm64)
+        TARGET_TRIPLE="aarch64-unknown-linux-gnu"
+        ARCH_LABEL="arm64"
+        DEB_ARCH="arm64"
+        ;;
+    *)
+        printf '[LANScanner][error] Unsupported Linux architecture: %s (expected x86_64 or aarch64)\n' "${HOST_ARCH}" >&2
+        exit 1
+        ;;
+esac
+
+BUILD_TOOLS_ROOT="${PROJECT_ROOT}/.build-tools/linux-${ARCH_LABEL}"
 LOCAL_TOOLS_ROOT="${BUILD_TOOLS_ROOT}/local-tools"
 DOWNLOADS_DIR="${LOCAL_TOOLS_ROOT}/downloads"
 LOCAL_CARGO_HOME="${LOCAL_TOOLS_ROOT}/cargo"
 LOCAL_RUSTUP_HOME="${LOCAL_TOOLS_ROOT}/rustup"
-LINUXDEPLOY_ROOT="${LOCAL_TOOLS_ROOT}/linuxdeploy"
-LINUXDEPLOY_BIN="${LINUXDEPLOY_ROOT}/linuxdeploy-x86_64.AppImage"
 BUILD_ROOT="${BUILD_TOOLS_ROOT}/build"
-CARGO_TARGET_DIR="${BUILD_ROOT}/target"
+CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-${BUILD_ROOT}/target}"
 RELEASE_DIR="${PROJECT_ROOT}/release/linux"
-APPDIR_PATH="${BUILD_ROOT}/AppDir"
-APPIMAGE_RESOURCES_BUILD_DIR="${BUILD_ROOT}/appimage-resources"
+DEB_ROOT="${BUILD_ROOT}/deb-root"
 ARTIFACT_PATH="${CARGO_TARGET_DIR}/${TARGET_TRIPLE}/release/${ARTIFACT_NAME}"
-RELEASE_APPIMAGE_PATH="${RELEASE_DIR}/${APPIMAGE_NAME}"
-APPIMAGE_RESOURCES_DIR="${SCRIPT_DIR}/appimage"
-DESKTOP_FILE_PATH="${APPIMAGE_RESOURCES_DIR}/${APPIMAGE_ID}.desktop"
-ICON_SOURCE_PATH="${PROJECT_ROOT}/crates/platform/assets/lanscanner.ico"
-ICON_FILE_PATH="${APPIMAGE_RESOURCES_BUILD_DIR}/${APPIMAGE_ID}.png"
+PORTABLE_BIN_NAME="LANScanner-linux-${ARCH_LABEL}"
+PORTABLE_BIN_PATH="${RELEASE_DIR}/${PORTABLE_BIN_NAME}"
+DEB_NAME="LANScanner-linux-${ARCH_LABEL}.deb"
+DEB_PATH="${RELEASE_DIR}/${DEB_NAME}"
+DESKTOP_FILE_PATH="${SCRIPT_DIR}/appimage/${APP_ID}.desktop"
+ICON_PNG_PATH="${PROJECT_ROOT}/crates/platform/assets/lanscanner_256.png"
 BUILD_CARGO_HOME="${CARGO_HOME:-${LOCAL_CARGO_HOME}}"
 
 CLEAN=0
+SKIP_DEB=0
 CARGO_BIN=""
 
 write_step() {
@@ -49,11 +63,16 @@ fail() {
 
 usage() {
     cat <<'EOF'
-Usage: ./linux.sh [--clean] [--help]
+Usage: ./linux.sh [--clean] [--no-deb] [--help]
+
+Builds LANScanner natively on Linux (x86_64 or aarch64/ARM64) and writes:
+  - release/linux/LANScanner-linux-<arch>      (portable single-file binary)
+  - release/linux/LANScanner-linux-<arch>.deb  (Ubuntu 22.04 / 24.04+ .deb package)
 
 Options:
-  --clean  Remove the Linux build cache and release directory before building.
-  --help   Show this help text.
+  --clean   Remove the Linux build cache and release directory before building.
+  --no-deb  Skip .deb packaging and output only the standalone binary.
+  --help    Show this help text.
 EOF
 }
 
@@ -84,7 +103,7 @@ download_file() {
         return 0
     fi
 
-    fail "Neither curl nor wget is available. Install one of them so the script can bootstrap Linux build tooling such as rustup or linuxdeploy."
+    fail "Neither curl nor wget is available."
 }
 
 bootstrap_local_rust_toolchain() {
@@ -113,13 +132,14 @@ resolve_cargo() {
     if [[ -x "${local_cargo}" ]]; then
         write_step "Using project-local cargo from ${local_cargo}"
         CARGO_BIN="${local_cargo}"
+        export CARGO_HOME="${CARGO_HOME:-${LOCAL_CARGO_HOME}}"
         return 0
     fi
 
     if command -v cargo >/dev/null 2>&1; then
         local host_cargo
         host_cargo="$(command -v cargo)"
-        write_step "Using host cargo from ${host_cargo}; build outputs stay under .build-tools/linux-gnu/"
+        write_step "Using host cargo from ${host_cargo}"
         CARGO_BIN="${host_cargo}"
         return 0
     fi
@@ -129,99 +149,70 @@ resolve_cargo() {
     if [[ -x "${local_cargo}" ]]; then
         write_step "Using newly bootstrapped project-local cargo from ${local_cargo}"
         CARGO_BIN="${local_cargo}"
+        export CARGO_HOME="${CARGO_HOME:-${LOCAL_CARGO_HOME}}"
         return 0
     fi
 
     fail "cargo is still unavailable after bootstrap."
 }
 
-run_checked() {
-    local cargo_bin="$1"
-    shift
-    "${cargo_bin}" "$@"
-}
-
-extract_appimage_icon() {
-    if ! command -v python3 >/dev/null 2>&1; then
-        fail "python3 is required to extract the AppImage icon from ${ICON_SOURCE_PATH}"
+read_workspace_version() {
+    local ver
+    ver="$(sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "${PROJECT_ROOT}/Cargo.toml" | head -n 1)"
+    if [[ -z "${ver}" ]]; then
+        fail "Could not read workspace version from ${PROJECT_ROOT}/Cargo.toml"
     fi
-
-    ensure_dir "${APPIMAGE_RESOURCES_BUILD_DIR}"
-
-    python3 - "${ICON_SOURCE_PATH}" "${ICON_FILE_PATH}" <<'PY'
-import struct
-import sys
-from pathlib import Path
-
-source = Path(sys.argv[1])
-destination = Path(sys.argv[2])
-data = source.read_bytes()
-
-if len(data) < 6:
-    raise SystemExit(f"ICO file is too small: {source}")
-
-reserved, kind, count = struct.unpack_from("<HHH", data, 0)
-if reserved != 0 or kind != 1 or count <= 0:
-    raise SystemExit(f"Unsupported ICO header in {source}")
-
-best = None
-for index in range(count):
-    offset = 6 + index * 16
-    width, height, _, _, _, bpp, size, image_offset = struct.unpack_from("<BBBBHHII", data, offset)
-    width = 256 if width == 0 else width
-    height = 256 if height == 0 else height
-    payload = data[image_offset:image_offset + size]
-    if payload.startswith(b"\x89PNG\r\n\x1a\n"):
-        score = width * height
-        if best is None or score > best[0]:
-            best = (score, payload)
-
-if best is None:
-    raise SystemExit(f"No embedded PNG image found in {source}")
-
-destination.write_bytes(best[1])
-PY
+    printf '%s' "${ver}"
 }
 
-resolve_linuxdeploy() {
-    if [[ -x "${LINUXDEPLOY_BIN}" ]]; then
-        write_step "Using cached linuxdeploy from ${LINUXDEPLOY_BIN}"
+build_deb_package() {
+    if ! command -v dpkg-deb >/dev/null 2>&1; then
+        write_warn "dpkg-deb is not installed; skipping .deb packaging."
         return 0
     fi
 
-    ensure_dir "${LINUXDEPLOY_ROOT}"
+    local version
+    version="$(read_workspace_version)"
 
-    write_step "Downloading linuxdeploy AppImage into the project-local tools cache"
-    download_file \
-        "https://github.com/linuxdeploy/linuxdeploy/releases/download/${LINUXDEPLOY_CHANNEL}/linuxdeploy-x86_64.AppImage" \
-        "${LINUXDEPLOY_BIN}"
-    chmod +x "${LINUXDEPLOY_BIN}"
-}
+    write_step "Packaging ${DEB_NAME} (v${version}, arch=${DEB_ARCH})"
+    rm -rf "${DEB_ROOT}"
+    ensure_dir "${DEB_ROOT}/DEBIAN"
+    ensure_dir "${DEB_ROOT}/usr/bin"
+    ensure_dir "${DEB_ROOT}/usr/share/applications"
+    ensure_dir "${DEB_ROOT}/usr/share/icons/hicolor/256x256/apps"
 
-run_linuxdeploy() {
-    env APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 "${LINUXDEPLOY_BIN}" "$@"
-}
+    install -m 0755 "${ARTIFACT_PATH}" "${DEB_ROOT}/usr/bin/${ARTIFACT_NAME}"
+    install -m 0644 "${DESKTOP_FILE_PATH}" "${DEB_ROOT}/usr/share/applications/${APP_ID}.desktop"
+    install -m 0644 "${ICON_PNG_PATH}" "${DEB_ROOT}/usr/share/icons/hicolor/256x256/apps/${APP_ID}.png"
 
-normalize_generated_appimage() {
-    shopt -s nullglob
-    local appimages=("${RELEASE_DIR}"/*.AppImage)
-    shopt -u nullglob
+    local installed_size
+    installed_size="$(du -sk "${DEB_ROOT}/usr" | awk '{print $1}')"
 
-    if [[ "${#appimages[@]}" -ne 1 ]]; then
-        fail "Expected exactly one generated AppImage in ${RELEASE_DIR}, found ${#appimages[@]}"
-    fi
+    cat > "${DEB_ROOT}/DEBIAN/control" <<EOF
+Package: lanscanner
+Version: ${version}
+Section: net
+Priority: optional
+Architecture: ${DEB_ARCH}
+Installed-Size: ${installed_size}
+Depends: libgtk-3-0t64 | libgtk-3-0, libwebkit2gtk-4.1-0, libsoup-3.0-0, libjavascriptcoregtk-4.1-0
+Maintainer: Warm-H <https://github.com/Warm-H/LANScanner>
+Homepage: https://github.com/Warm-H/LANScanner
+Description: LAN discovery, SSH credential verifier and remote launcher
+ Discover devices on your LAN, verify SSH credentials in parallel, and launch
+ terminal, VS Code, VNC, RustDesk or Docker Dev Containers in one click.
+EOF
 
-    if [[ "${appimages[0]}" != "${RELEASE_APPIMAGE_PATH}" ]]; then
-        mv -f "${appimages[0]}" "${RELEASE_APPIMAGE_PATH}"
-    fi
-
-    chmod +x "${RELEASE_APPIMAGE_PATH}"
+    dpkg-deb --root-owner-group --build "${DEB_ROOT}" "${DEB_PATH}"
 }
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --clean)
             CLEAN=1
+            ;;
+        --no-deb)
+            SKIP_DEB=1
             ;;
         --help|-h)
             usage
@@ -238,16 +229,12 @@ if [[ "$(uname -s)" != "Linux" ]]; then
     fail "tools/build/linux.sh must be run on Linux."
 fi
 
-if [[ "$(uname -m)" != "x86_64" ]]; then
-    fail "tools/build/linux.sh currently supports only x86_64 Linux hosts."
-fi
-
 if ! command -v cc >/dev/null 2>&1; then
-    fail "A Linux C compiler is required. Install gcc or clang and make sure 'cc' is on PATH."
+    fail "A Linux C compiler is required. Install build-essential / gcc and make sure 'cc' is on PATH."
 fi
 
 if ! command -v pkg-config >/dev/null 2>&1; then
-    write_warn "pkg-config is not installed. Native dependencies may fail to compile."
+    write_warn "pkg-config is not installed. GTK/WebKitGTK dependencies may fail to compile."
 fi
 
 ensure_dir "${BUILD_TOOLS_ROOT}"
@@ -255,8 +242,8 @@ ensure_dir "${DOWNLOADS_DIR}"
 ensure_dir "${BUILD_CARGO_HOME}"
 ensure_dir "${BUILD_ROOT}"
 ensure_dir "${RELEASE_DIR}"
-require_file "${DESKTOP_FILE_PATH}" "AppImage desktop file"
-require_file "${ICON_SOURCE_PATH}" "Windows ICO app icon"
+require_file "${DESKTOP_FILE_PATH}" "Linux desktop file"
+require_file "${ICON_PNG_PATH}" "256px PNG app icon"
 
 if [[ "${CLEAN}" -eq 1 ]]; then
     write_step "Cleaning project-local Linux build and release directories"
@@ -266,15 +253,13 @@ if [[ "${CLEAN}" -eq 1 ]]; then
 fi
 
 export CARGO_TARGET_DIR
-export CARGO_HOME="${BUILD_CARGO_HOME}"
+write_step "Host=${HOST_ARCH} Target=${TARGET_TRIPLE}"
 write_step "CARGO_TARGET_DIR=${CARGO_TARGET_DIR}"
-write_step "CARGO_HOME=${CARGO_HOME}"
 
 resolve_cargo
-resolve_linuxdeploy
 
 write_step "Building ${ARTIFACT_NAME} for ${TARGET_TRIPLE}"
-run_checked "${CARGO_BIN}" build \
+"${CARGO_BIN}" build \
     --manifest-path "${PROJECT_ROOT}/Cargo.toml" \
     --locked \
     --release \
@@ -285,29 +270,15 @@ if [[ ! -f "${ARTIFACT_PATH}" ]]; then
     fail "Expected Linux artifact not found: ${ARTIFACT_PATH}"
 fi
 
-write_step "Refreshing release/linux staging area"
-rm -rf "${RELEASE_DIR}"
-ensure_dir "${RELEASE_DIR}"
-rm -rf "${APPDIR_PATH}"
-ensure_dir "${APPDIR_PATH}"
-rm -rf "${APPIMAGE_RESOURCES_BUILD_DIR}"
+write_step "Writing portable binary ${PORTABLE_BIN_PATH}"
+install -m 0755 "${ARTIFACT_PATH}" "${PORTABLE_BIN_PATH}"
 
-write_step "Extracting AppImage icon from ${ICON_SOURCE_PATH}"
-extract_appimage_icon
-
-write_step "Packaging ${APPIMAGE_NAME} with linuxdeploy"
-(
-    cd "${RELEASE_DIR}"
-    run_linuxdeploy \
-        --appdir "${APPDIR_PATH}" \
-        --executable "${ARTIFACT_PATH}" \
-        --desktop-file "${DESKTOP_FILE_PATH}" \
-        --icon-file "${ICON_FILE_PATH}" \
-        --output appimage
-)
-
-normalize_generated_appimage
+if [[ "${SKIP_DEB}" -eq 0 ]]; then
+    build_deb_package
+fi
 
 write_step "Build completed"
-printf 'AppImage: %s\n' "${RELEASE_APPIMAGE_PATH}"
-printf 'Note: run Linux artifacts inside Linux/WSL2, not as native Windows executables.\n'
+printf 'Portable binary: %s\n' "${PORTABLE_BIN_PATH}"
+if [[ -f "${DEB_PATH}" ]]; then
+    printf 'Debian package:  %s\n' "${DEB_PATH}"
+fi

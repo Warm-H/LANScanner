@@ -1,0 +1,134 @@
+name: Build & Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional existing GitHub Release tag (e.g. v0.9.1) to attach Linux/Windows artifacts to'
+        required: false
+        default: ''
+      include_windows:
+        description: 'Also build Windows x64 executable on manual dispatch'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    name: Linux (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+          - arch: x86_64
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install GTK3 & WebKitGTK 4.1 dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            pkg-config \
+            dpkg-dev \
+            libgtk-3-dev \
+            libwebkit2gtk-4.1-dev \
+            libsoup-3.0-dev \
+            libjavascriptcoregtk-4.1-dev
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run unit tests
+        run: cargo test --locked -p lanscanner-desktop -p lanscanner-platform
+
+      - name: Build portable binary and universal Ubuntu .deb
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: |
+          chmod +x tools/build/linux.sh
+          ./tools/build/linux.sh
+          ls -lh release/linux/
+          ldd "release/linux/LANScanner-linux-${{ matrix.arch }}" || true
+          sha256sum release/linux/*
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: lanscanner-linux-${{ matrix.arch }}
+          path: |
+            release/linux/LANScanner-linux-${{ matrix.arch }}
+            release/linux/LANScanner-linux-${{ matrix.arch }}.deb
+
+      - name: Attach Linux packages to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "LANScanner $TAG" --generate-notes
+          fi
+          gh release upload "$TAG" \
+            "release/linux/LANScanner-linux-${{ matrix.arch }}" \
+            "release/linux/LANScanner-linux-${{ matrix.arch }}.deb" \
+            --clobber
+
+  build-windows:
+    name: Windows (x86_64)
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.include_windows == true
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run unit tests
+        run: cargo test --locked -p lanscanner-desktop -p lanscanner-platform
+
+      - name: Build Windows release binary
+        run: |
+          cargo build --locked --release -p lanscanner-desktop
+          New-Item -ItemType Directory -Path release\windows -Force | Out-Null
+          Copy-Item target\release\LANScanner.exe release\windows\LANScanner.exe -Force
+          Get-FileHash release\windows\LANScanner.exe -Algorithm SHA256
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lanscanner-windows-x64
+          path: release/windows/LANScanner.exe
+
+      - name: Attach Windows executable to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "LANScanner $TAG" --generate-notes
+          fi
+          gh release upload "$TAG" release/windows/LANScanner.exe --clobber

@@ -17,7 +17,18 @@ const REPO_OWNER_NAME: &str = "Warm-H/LANScanner";
 const RELEASE_API_URL: &str = "https://api.github.com/repos/Warm-H/LANScanner/releases/latest";
 const RELEASE_ATOM_URL: &str = "https://github.com/Warm-H/LANScanner/releases.atom";
 const RELEASE_PAGE_FALLBACK: &str = "https://github.com/Warm-H/LANScanner/releases/latest";
+#[cfg(target_os = "windows")]
 const RELEASE_ASSET_NAME: &str = "LANScanner.exe";
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+const RELEASE_ASSET_NAME: &str = "LANScanner-linux-arm64";
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+const RELEASE_ASSET_NAME: &str = "LANScanner-linux-x86_64";
+#[cfg(not(any(
+    target_os = "windows",
+    all(target_os = "linux", target_arch = "aarch64"),
+    all(target_os = "linux", target_arch = "x86_64")
+)))]
+const RELEASE_ASSET_NAME: &str = "LANScanner";
 const USER_AGENT: &str = concat!("LANScanner/", env!("CARGO_PKG_VERSION"));
 const CHECK_TIMEOUT: Duration = Duration::from_secs(7);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
@@ -376,7 +387,7 @@ fn download_to_file(
     let mut buffer = [0u8; 64 * 1024];
     let mut downloaded: u64 = 0;
     let mut last_reported: u64 = 0;
-    let mut header_bytes = [0u8; 2];
+    let mut header_bytes = [0u8; 4];
     let mut header_filled = 0usize;
     loop {
         let read = reader
@@ -385,13 +396,17 @@ fn download_to_file(
         if read == 0 {
             break;
         }
-        if header_filled < 2 {
-            let take = (2 - header_filled).min(read);
+        if header_filled < 4 {
+            let take = (4 - header_filled).min(read);
             header_bytes[header_filled..header_filled + take].copy_from_slice(&buffer[..take]);
             header_filled += take;
             #[cfg(windows)]
-            if header_filled == 2 && header_bytes != *b"MZ" {
+            if header_filled >= 2 && &header_bytes[..2] != b"MZ" {
                 return Err(String::from("下载的文件不是有效的 Windows 可执行程序"));
+            }
+            #[cfg(target_os = "linux")]
+            if header_filled == 4 && &header_bytes != b"\x7fELF" {
+                return Err(String::from("下载的文件不是有效的 Linux 可执行程序"));
             }
         }
         file.write_all(&buffer[..read])
@@ -521,6 +536,13 @@ pub fn staged_binary_path() -> Result<PathBuf, String> {
 /// moved to `<exe>.old`, the staged file is renamed into its place and the
 /// `.old` copy is cleaned up the next time the app starts.
 pub fn apply_update(staged_binary: &Path) -> Result<PathBuf, String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let perms = fs::Permissions::from_mode(0o755);
+        fs::set_permissions(staged_binary, perms)
+            .map_err(|error| format!("设置可执行权限失败: {error}"))?;
+    }
     let exe = current_exe_path()?;
     let old = sibling_path(&exe, ".old");
     let _ = fs::remove_file(&old);
@@ -580,7 +602,9 @@ mod tests {
         "html_url": "https://github.com/Warm-H/LANScanner/releases/tag/v0.7.0",
         "assets": [
             {"name": "notes.txt", "size": 12, "browser_download_url": "https://example.com/notes.txt"},
-            {"name": "LANScanner.exe", "size": 5346304, "digest": "sha256:ABCDEF", "browser_download_url": "https://example.com/LANScanner.exe"}
+            {"name": "LANScanner.exe", "size": 5346304, "digest": "sha256:ABCDEF", "browser_download_url": "https://example.com/LANScanner.exe"},
+            {"name": "LANScanner-linux-arm64", "size": 5346304, "digest": "sha256:ABCDEF", "browser_download_url": "https://example.com/LANScanner-linux-arm64"},
+            {"name": "LANScanner-linux-x86_64", "size": 5346304, "digest": "sha256:ABCDEF", "browser_download_url": "https://example.com/LANScanner-linux-x86_64"}
         ]
     }"##;
 
@@ -603,10 +627,8 @@ mod tests {
             info.page_url,
             "https://github.com/Warm-H/LANScanner/releases/tag/v0.7.0"
         );
-        assert_eq!(
-            info.asset_url.as_deref(),
-            Some("https://example.com/LANScanner.exe")
-        );
+        let expected_url = format!("https://example.com/{RELEASE_ASSET_NAME}");
+        assert_eq!(info.asset_url.as_deref(), Some(expected_url.as_str()));
         assert_eq!(info.asset_size, Some(5_346_304));
         assert_eq!(info.sha256.as_deref(), Some("ABCDEF"));
     }
@@ -617,10 +639,9 @@ mod tests {
         assert_eq!(info.tag, "v0.7.0");
         assert_eq!(info.version, "0.7.0");
         assert_eq!(info.name, "LANScanner v0.7.0");
-        assert_eq!(
-            info.asset_url.as_deref(),
-            Some("https://github.com/Warm-H/LANScanner/releases/download/v0.7.0/LANScanner.exe")
-        );
+        let expected_url =
+            format!("https://github.com/Warm-H/LANScanner/releases/download/v0.7.0/{RELEASE_ASSET_NAME}");
+        assert_eq!(info.asset_url.as_deref(), Some(expected_url.as_str()));
     }
 
     #[test]

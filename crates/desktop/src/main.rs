@@ -200,6 +200,16 @@ fn main() {
         );
     }
 
+    #[cfg(target_os = "linux")]
+    let webview = {
+        use tao::platform::unix::WindowExtUnix;
+        use wry::WebViewBuilderExtUnix;
+        let vbox = window
+            .default_vbox()
+            .expect("tao Linux window should provide default GTK vbox");
+        webview_builder.build_gtk(vbox).expect("create webview")
+    };
+    #[cfg(not(target_os = "linux"))]
     let webview = webview_builder.build(&window).expect("create webview");
     backend::spawn_backend(cmd_rx, proxy.clone(), demo);
 
@@ -310,7 +320,20 @@ fn resolve_webview_data_dir() -> PathBuf {
                 .join("WebView2");
         }
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+            return PathBuf::from(xdg).join("lanscanner").join("webview");
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home)
+                .join(".local")
+                .join("share")
+                .join("lanscanner")
+                .join("webview");
+        }
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "linux")))]
     {
         if let Some(home) = std::env::var_os("HOME") {
             return PathBuf::from(home)
