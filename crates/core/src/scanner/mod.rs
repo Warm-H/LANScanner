@@ -11,8 +11,9 @@ pub use identity::{
 };
 pub use tcp_scan::{
     DEFAULT_SWEEP_CONCURRENCY, DEFAULT_SWEEP_TIMEOUT, HostProbeFinding, MAX_PROBE_HOSTS,
-    PortScanConfig, SCAN_CONCURRENCY, SCAN_TIMEOUT, SSH_PORT, TcpProbeReport,
-    normalize_probe_ports, scan_hosts_ports, scan_subnet, scan_subnet_report,
+    MAX_SWEEP_CONCURRENCY, PortScanConfig, SCAN_CONCURRENCY, SCAN_TIMEOUT, SSH_PORT, ScanEvent,
+    TcpProbeReport, normalize_probe_ports, scan_hosts_ports, scan_hosts_ports_streaming,
+    scan_subnet, scan_subnet_report,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

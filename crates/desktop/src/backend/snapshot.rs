@@ -22,6 +22,7 @@ impl App {
             "notes": update_info.map(|info| info.notes.clone()),
             "page_url": update_info.map(|info| info.page_url.clone()),
             "has_asset": update_info.is_some_and(|info| info.asset_url.is_some()),
+            "check_source": update_info.and_then(|info| info.source.clone()),
             "source": self.update.source,
             "downloaded": self.update.downloaded,
             "total": self.update.total,

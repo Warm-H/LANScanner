@@ -118,16 +118,16 @@ pub(super) fn parse_concurrency(lang: Lang, text: &str) -> Result<usize, String>
     let Ok(value) = trimmed.parse::<usize>() else {
         return Err(lang
             .t(
-                "并发数必须是 1-1024 之间的整数",
-                "Concurrency must be an integer between 1 and 1024",
+                "并发数必须是 1-2048 之间的整数",
+                "Concurrency must be an integer between 1 and 2048",
             )
             .to_owned());
     };
-    if !(1..=1024).contains(&value) {
+    if !(1..=2048).contains(&value) {
         return Err(lang
             .t(
-                "并发数超出范围，请输入 1-1024",
-                "Concurrency out of range. Enter 1-1024",
+                "并发数超出范围，请输入 1-2048",
+                "Concurrency out of range. Enter 1-2048",
             )
             .to_owned());
     }
@@ -155,9 +155,10 @@ pub(super) fn merge_probe_finding(
 pub(super) fn open_external(url: &str) {
     #[cfg(target_os = "windows")]
     {
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", "", url])
-            .spawn();
+        let mut command = std::process::Command::new("rundll32.exe");
+        command.args(["url.dll,FileProtocolHandler", url]);
+        platform::process::hide_console_window(&mut command);
+        let _ = command.spawn();
     }
     #[cfg(target_os = "macos")]
     {
@@ -190,11 +191,11 @@ mod tests {
 
     #[test]
     fn parses_concurrency_with_default_and_bounds() {
-        assert_eq!(parse_concurrency(Lang::Chinese, "").unwrap(), 256);
+        assert_eq!(parse_concurrency(Lang::Chinese, "").unwrap(), 512);
         assert_eq!(parse_concurrency(Lang::English, " 128 ").unwrap(), 128);
-        assert_eq!(parse_concurrency(Lang::Chinese, "1024").unwrap(), 1024);
+        assert_eq!(parse_concurrency(Lang::Chinese, "2048").unwrap(), 2048);
         assert!(parse_concurrency(Lang::Chinese, "0").is_err());
-        assert!(parse_concurrency(Lang::English, "1025").is_err());
+        assert!(parse_concurrency(Lang::English, "2049").is_err());
         assert!(parse_concurrency(Lang::Chinese, "many").is_err());
     }
 

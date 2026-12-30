@@ -1856,7 +1856,7 @@ dependencies = [
 
 [[package]]
 name = "lanscanner-core"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "ipnet",
  "russh",
@@ -1866,7 +1866,7 @@ dependencies = [
 
 [[package]]
 name = "lanscanner-desktop"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "chrono",
  "image",
@@ -1882,17 +1882,20 @@ dependencies = [
  "ureq",
  "webview2-com",
  "windows",
+ "winreg",
  "winresource",
  "wry",
 ]
 
 [[package]]
 name = "lanscanner-platform"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "lanscanner-core",
  "sys-locale",
  "tokio",
+ "tokio-util",
+ "windows",
  "winreg",
  "x11rb",
 ]

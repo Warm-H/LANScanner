@@ -126,13 +126,22 @@ pub fn find_vncviewer() -> Option<PathBuf> {
     #[cfg(not(target_os = "macos"))]
     {
         discovery::find_tool_with(
-            &["VNC Viewer", "vncviewer", "vncviewer.exe"],
-            &["vncviewer.exe", "VNCViewer.exe"],
-            &["VNC Viewer", "vncviewer", "vncviewer.exe"],
+            &[
+                "VNC Viewer",
+                "vncviewer",
+                "vncviewer.exe",
+                "VNC.exe",
+                "vnc.exe",
+                "tvnviewer.exe",
+            ],
+            &["vncviewer.exe", "VNCViewer.exe", "VNC.exe", "tvnviewer.exe"],
+            &["VNC Viewer", "vncviewer", "vncviewer.exe", "vnc", "tightvnc", "realvnc"],
             &[
                 r"%PROGRAMFILES%\RealVNC\VNC Viewer\vncviewer.exe",
                 r"%PROGRAMFILES(X86)%\RealVNC\VNC Viewer\vncviewer.exe",
+                r"%PROGRAMFILES%\TightVNC\tvnviewer.exe",
                 r"%PROGRAMFILES%\TightVNC\vncviewer.exe",
+                r"%PROGRAMFILES(X86)%\TightVNC\tvnviewer.exe",
                 r"%PROGRAMFILES(X86)%\TightVNC\vncviewer.exe",
                 r"%PROGRAMFILES%\UltraVNC\vncviewer.exe",
                 r"%PROGRAMFILES(X86)%\UltraVNC\vncviewer.exe",

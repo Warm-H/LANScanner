@@ -1,10 +1,10 @@
 //! GitHub Releases based update checker and self-updater.
 //!
-//! Checking polls `releases/latest` on the LANScanner GitHub repository and
-//! compares the tag with the running version. Installing downloads the release
-//! executable next to the current binary, verifies its SHA-256 when GitHub
-//! provides a digest, swaps it into place (Windows allows renaming a running
-//! executable) and restarts the app.
+//! Checking queries `releases/latest` through verified fast GitHub acceleration
+//! mirrors in parallel (with a rate-limit-free `releases.atom` fallback and
+//! direct GitHub fallback). Installing downloads the release executable via the
+//! fastest working mirror, validates PE header / size / SHA-256, swaps it into
+//! place and restarts the app.
 
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -13,41 +13,89 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+const REPO_OWNER_NAME: &str = "Warm-H/LANScanner";
 const RELEASE_API_URL: &str = "https://api.github.com/repos/Warm-H/LANScanner/releases/latest";
+const RELEASE_ATOM_URL: &str = "https://github.com/Warm-H/LANScanner/releases.atom";
+const RELEASE_PAGE_FALLBACK: &str = "https://github.com/Warm-H/LANScanner/releases/latest";
 const RELEASE_ASSET_NAME: &str = "LANScanner.exe";
 const USER_AGENT: &str = concat!("LANScanner/", env!("CARGO_PKG_VERSION"));
 const CHECK_TIMEOUT: Duration = Duration::from_secs(7);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// Built-in GitHub acceleration mirrors, used for release API calls and asset
-/// downloads. Each entry prepends its prefix to the original GitHub URL; when
-/// every mirror fails the updater falls back to GitHub directly.
-const GITHUB_MIRRORS: &[(&str, &str)] = &[
+/// Verified fast mirrors that support proxying `api.github.com` JSON requests.
+const API_MIRRORS: &[(&str, &str)] = &[
+    ("hk.gh-proxy.org", "https://hk.gh-proxy.org/"),
+    ("gh-proxy.org", "https://gh-proxy.org/"),
+    ("v6.gh-proxy.org", "https://v6.gh-proxy.org/"),
     ("gh-proxy.com", "https://gh-proxy.com/"),
-    ("gh.ddlc.top", "https://gh.ddlc.top/"),
-    ("ghfast.top", "https://ghfast.top/"),
-    ("ghproxy.net", "https://ghproxy.net/"),
+    ("hk.gh-proxy.com", "https://hk.gh-proxy.com/"),
 ];
 
-/// Candidate URLs for the GitHub release API: mirrors first (faster in
-/// mainland China), then GitHub direct as the final fallback.
+/// Mirrors that support `releases.atom` (immune to `api.github.com` 60/hr IP
+/// rate limits on shared proxy exit nodes).
+const ATOM_MIRRORS: &[(&str, &str)] = &[
+    ("gh-proxy.org", "https://gh-proxy.org/"),
+    ("hk.gh-proxy.org", "https://hk.gh-proxy.org/"),
+];
+
+/// Verified fast mirrors for binary asset downloads, ordered by latency.
+const DOWNLOAD_MIRRORS: &[(&str, &str)] = &[
+    ("hk.gh-proxy.org", "https://hk.gh-proxy.org/"),
+    ("v6.gh-proxy.org", "https://v6.gh-proxy.org/"),
+    ("gh-proxy.org", "https://gh-proxy.org/"),
+    ("gh.ddlc.top", "https://gh.ddlc.top/"),
+    ("hk.gh-proxy.com", "https://hk.gh-proxy.com/"),
+    ("gh-proxy.com", "https://gh-proxy.com/"),
+    ("git.yylx.win", "https://git.yylx.win/"),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CheckKind {
+    ApiJson,
+    AtomFeed,
+}
+
+/// Candidate URLs for checking the latest release: API mirrors first, then
+/// rate-limit-free Atom feed mirrors, and finally GitHub direct as fallback.
+#[cfg(test)]
 fn release_api_candidates() -> Vec<(String, String)> {
-    let mut candidates: Vec<(String, String)> = GITHUB_MIRRORS
+    let mut candidates: Vec<(String, String)> = API_MIRRORS
         .iter()
-        .map(|(label, prefix)| {
-            (
-                format!("{label} 加速"),
-                format!("{prefix}{RELEASE_API_URL}"),
-            )
-        })
+        .map(|(label, prefix)| (format!("{label} 加速"), format!("{prefix}{RELEASE_API_URL}")))
         .collect();
     candidates.push((String::from("GitHub 直连"), RELEASE_API_URL.to_owned()));
     candidates
 }
 
+fn release_check_candidates() -> Vec<(String, String, CheckKind)> {
+    let mut candidates: Vec<(String, String, CheckKind)> = API_MIRRORS
+        .iter()
+        .map(|(label, prefix)| {
+            (
+                format!("{label} 加速"),
+                format!("{prefix}{RELEASE_API_URL}"),
+                CheckKind::ApiJson,
+            )
+        })
+        .collect();
+    for (label, prefix) in ATOM_MIRRORS {
+        candidates.push((
+            format!("{label} 加速 (Atom)"),
+            format!("{prefix}{RELEASE_ATOM_URL}"),
+            CheckKind::AtomFeed,
+        ));
+    }
+    candidates.push((
+        String::from("GitHub 直连"),
+        RELEASE_API_URL.to_owned(),
+        CheckKind::ApiJson,
+    ));
+    candidates
+}
+
 /// Candidate URLs for downloading a release asset, mirrors first.
 pub fn download_candidates(original_url: &str) -> Vec<(String, String)> {
-    let mut candidates: Vec<(String, String)> = GITHUB_MIRRORS
+    let mut candidates: Vec<(String, String)> = DOWNLOAD_MIRRORS
         .iter()
         .map(|(label, prefix)| (format!("{label} 加速"), format!("{prefix}{original_url}")))
         .collect();
@@ -73,6 +121,8 @@ pub struct ReleaseInfo {
     pub asset_url: Option<String>,
     pub asset_size: Option<u64>,
     pub sha256: Option<String>,
+    /// Label of the mirror/source that answered the check request.
+    pub source: Option<String>,
 }
 
 /// Parses the JSON returned by GitHub's "latest release" endpoint.
@@ -102,7 +152,7 @@ pub fn parse_release(body: &str) -> Result<ReleaseInfo, String> {
     let page_url = value
         .get("html_url")
         .and_then(Value::as_str)
-        .unwrap_or("https://github.com/Warm-H/LANScanner/releases/latest")
+        .unwrap_or(RELEASE_PAGE_FALLBACK)
         .to_owned();
 
     let asset = value
@@ -135,7 +185,64 @@ pub fn parse_release(body: &str) -> Result<ReleaseInfo, String> {
         asset_url,
         asset_size,
         sha256,
+        source: None,
     })
+}
+
+/// Parses the first `<entry>` from GitHub's `releases.atom` feed.
+/// Used as a rate-limit-free fallback when shared mirror IPs hit GitHub API 403.
+pub fn parse_release_atom(body: &str) -> Result<ReleaseInfo, String> {
+    let entry_start = body
+        .find("<entry>")
+        .ok_or_else(|| String::from("Atom feed 缺少 <entry> 节点"))?;
+    let entry_slice = &body[entry_start..];
+    let entry_end = entry_slice
+        .find("</entry>")
+        .ok_or_else(|| String::from("Atom feed 缺少 </entry> 节点"))?;
+    let entry = &entry_slice[..entry_end];
+
+    let tag_marker = "/releases/tag/";
+    let tag_pos = entry
+        .find(tag_marker)
+        .ok_or_else(|| String::from("Atom feed 缺少 release tag 链接"))?;
+    let after_marker = &entry[tag_pos + tag_marker.len()..];
+    let tag_end = after_marker
+        .find(['"', '\'', '<', ' ', '?'])
+        .unwrap_or(after_marker.len());
+    let tag = after_marker[..tag_end].trim().to_owned();
+    if tag.is_empty() {
+        return Err(String::from("Atom feed 中的 tag 为空"));
+    }
+
+    let version = tag.trim_start_matches(['v', 'V']).to_owned();
+    let title = extract_xml_tag(entry, "title")
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| tag.clone());
+    let page_url = format!("https://github.com/{REPO_OWNER_NAME}/releases/tag/{tag}");
+    let asset_url = format!(
+        "https://github.com/{REPO_OWNER_NAME}/releases/download/{tag}/{RELEASE_ASSET_NAME}"
+    );
+
+    Ok(ReleaseInfo {
+        tag,
+        version,
+        name: title,
+        notes: String::new(),
+        page_url,
+        asset_url: Some(asset_url),
+        asset_size: None,
+        sha256: None,
+        source: None,
+    })
+}
+
+fn extract_xml_tag(xml: &str, tag: &str) -> Option<String> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let start = xml.find(&open)? + open.len();
+    let rest = &xml[start..];
+    let end = rest.find(&close)?;
+    Some(rest[..end].trim().to_owned())
 }
 
 fn version_parts(version: &str) -> Option<Vec<u64>> {
@@ -162,53 +269,71 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
     candidate_parts > current_parts
 }
 
-fn fetch_release_from(url: &str) -> Result<ReleaseInfo, String> {
+fn fetch_release_from(url: &str, kind: CheckKind, label: &str) -> Result<ReleaseInfo, String> {
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(4))
         .timeout(CHECK_TIMEOUT)
         .build();
-    let response = agent
-        .get(url)
-        .set("User-Agent", USER_AGENT)
-        .set("Accept", "application/vnd.github+json")
-        .call()
-        .map_err(|error| match error {
-            ureq::Error::Status(code, _) => {
-                format!("HTTP {code}（可能触发访问频率限制）")
-            }
-            other => format!("{other}"),
-        })?;
+    let mut request = agent.get(url).set("User-Agent", USER_AGENT);
+    if kind == CheckKind::ApiJson {
+        request = request.set("Accept", "application/vnd.github+json");
+    }
+    let response = request.call().map_err(|error| match error {
+        ureq::Error::Status(code, _) => {
+            format!("HTTP {code}（可能触发访问频率限制）")
+        }
+        other => format!("{other}"),
+    })?;
     let body = response
         .into_string()
         .map_err(|error| format!("读取响应失败: {error}"))?;
-    parse_release(&body)
+    let mut info = match kind {
+        CheckKind::ApiJson => parse_release(&body)?,
+        CheckKind::AtomFeed => parse_release_atom(&body)?,
+    };
+    info.source = Some(label.to_owned());
+    Ok(info)
 }
 
-/// Queries the latest release through all built-in mirrors and GitHub direct
-/// in parallel, returning the first successful answer. Blocking; call from
-/// `spawn_blocking`.
+/// Queries the latest release through all built-in acceleration mirrors (API +
+/// Atom feed) and GitHub direct in parallel, preferring the fastest valid API
+/// answer and falling back to Atom if API mirrors are rate-limited.
 pub fn fetch_latest() -> Result<ReleaseInfo, String> {
-    let candidates = release_api_candidates();
+    let candidates = release_check_candidates();
     let total = candidates.len();
     let (sender, receiver) = std::sync::mpsc::channel();
 
-    for (label, url) in candidates {
+    for (label, url, kind) in candidates {
         let sender = sender.clone();
         std::thread::spawn(move || {
-            let result = fetch_release_from(&url).map_err(|error| format!("{label}: {error}"));
+            let result = fetch_release_from(&url, kind, &label)
+                .map(|info| (kind, info))
+                .map_err(|error| format!("{label}: {error}"));
             let _ = sender.send(result);
         });
     }
     drop(sender);
 
     let mut errors = Vec::new();
+    let mut atom_fallback: Option<ReleaseInfo> = None;
+
     for _ in 0..total {
         match receiver.recv() {
-            Ok(Ok(info)) => return Ok(info),
+            Ok(Ok((CheckKind::ApiJson, info))) => return Ok(info),
+            Ok(Ok((CheckKind::AtomFeed, info))) => {
+                if atom_fallback.is_none() {
+                    atom_fallback = Some(info);
+                }
+            }
             Ok(Err(error)) => errors.push(error),
             Err(_) => break,
         }
     }
+
+    if let Some(info) = atom_fallback {
+        return Ok(info);
+    }
+
     if errors.is_empty() {
         Err(String::from("无法连接 GitHub（直连与加速源均失败）"))
     } else {
@@ -236,6 +361,11 @@ fn download_to_file(
         .set("User-Agent", USER_AGENT)
         .call()
         .map_err(|error| format!("下载更新包失败: {error}"))?;
+    if let Some(content_type) = response.header("Content-Type")
+        && content_type.to_ascii_lowercase().contains("text/html")
+    {
+        return Err(String::from("加速源返回了 HTML 错误页面而非安装包"));
+    }
     let total = response
         .header("Content-Length")
         .and_then(|value| value.parse::<u64>().ok())
@@ -246,12 +376,23 @@ fn download_to_file(
     let mut buffer = [0u8; 64 * 1024];
     let mut downloaded: u64 = 0;
     let mut last_reported: u64 = 0;
+    let mut header_bytes = [0u8; 2];
+    let mut header_filled = 0usize;
     loop {
         let read = reader
             .read(&mut buffer)
             .map_err(|error| format!("下载更新包失败: {error}"))?;
         if read == 0 {
             break;
+        }
+        if header_filled < 2 {
+            let take = (2 - header_filled).min(read);
+            header_bytes[header_filled..header_filled + take].copy_from_slice(&buffer[..take]);
+            header_filled += take;
+            #[cfg(windows)]
+            if header_filled == 2 && header_bytes != *b"MZ" {
+                return Err(String::from("下载的文件不是有效的 Windows 可执行程序"));
+            }
         }
         file.write_all(&buffer[..read])
             .map_err(|error| format!("写入更新文件失败: {error}"))?;
@@ -260,6 +401,9 @@ fn download_to_file(
             last_reported = downloaded;
             progress(downloaded, total);
         }
+    }
+    if downloaded < 1024 {
+        return Err(format!("下载的文件过小（{downloaded} 字节），可能无效"));
     }
     file.flush()
         .map_err(|error| format!("写入更新文件失败: {error}"))?;
@@ -428,6 +572,14 @@ mod tests {
         ]
     }"##;
 
+    const SAMPLE_ATOM: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <entry>
+        <title>LANScanner v0.7.0</title>
+        <link rel="alternate" type="text/html" href="https://github.com/Warm-H/LANScanner/releases/tag/v0.7.0"/>
+      </entry>
+    </feed>"##;
+
     #[test]
     fn parses_release_and_picks_exe_asset() {
         let info = parse_release(SAMPLE_RELEASE).expect("release should parse");
@@ -445,6 +597,18 @@ mod tests {
         );
         assert_eq!(info.asset_size, Some(5_346_304));
         assert_eq!(info.sha256.as_deref(), Some("ABCDEF"));
+    }
+
+    #[test]
+    fn parses_release_atom_fallback() {
+        let info = parse_release_atom(SAMPLE_ATOM).expect("atom should parse");
+        assert_eq!(info.tag, "v0.7.0");
+        assert_eq!(info.version, "0.7.0");
+        assert_eq!(info.name, "LANScanner v0.7.0");
+        assert_eq!(
+            info.asset_url.as_deref(),
+            Some("https://github.com/Warm-H/LANScanner/releases/download/v0.7.0/LANScanner.exe")
+        );
     }
 
     #[test]
@@ -477,7 +641,7 @@ mod tests {
     fn download_candidates_try_mirrors_before_direct() {
         let url = "https://github.com/Warm-H/LANScanner/releases/download/v0.7.0/LANScanner.exe";
         let candidates = download_candidates(url);
-        assert_eq!(candidates.len(), GITHUB_MIRRORS.len() + 1);
+        assert_eq!(candidates.len(), DOWNLOAD_MIRRORS.len() + 1);
         assert!(candidates[0].1.ends_with(url));
         assert!(candidates[0].0.contains("加速"));
         let (last_label, last_url) = candidates.last().unwrap();
@@ -494,11 +658,15 @@ mod tests {
         assert!(candidates.len() > 1);
     }
 
-    /// Manual network test: `cargo test -p lanscanner-desktop github_latest -- --ignored`
+    /// Manual network test: `cargo test -p lanscanner-desktop github_latest -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn github_latest_release_is_reachable() {
         let info = fetch_latest().expect("should reach GitHub or a built-in mirror");
+        println!(
+            "Fetched release {} via {:?}",
+            info.tag, info.source
+        );
         assert!(!info.version.is_empty());
         assert!(info.page_url.starts_with("https://github.com/"));
     }
@@ -508,7 +676,6 @@ mod tests {
         let path =
             std::env::temp_dir().join(format!("lanscanner-update-test-{}.bin", std::process::id()));
         fs::write(&path, b"hello update").expect("write");
-        // sha256("hello update")
         let expected = {
             let mut context = ring::digest::Context::new(&ring::digest::SHA256);
             context.update(b"hello update");

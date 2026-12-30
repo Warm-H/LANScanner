@@ -10,15 +10,17 @@ mod rdp;
 mod update;
 
 use std::borrow::Cow;
+use std::path::PathBuf;
 use tao::dpi::{LogicalSize, PhysicalPosition};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::window::{ResizeDirection, WindowBuilder};
 use tokio::sync::mpsc::unbounded_channel;
-use wry::WebViewBuilder;
+use wry::{WebContext, WebViewBuilder};
 
 pub enum UserEvent {
     State(String),
+    Progress(usize, usize),
     Capture(String),
     WindowAction(WindowAction),
     Exit,
@@ -106,25 +108,28 @@ fn main() {
         index += 1;
     }
 
-    update::cleanup_old_binary();
+    std::thread::spawn(update::cleanup_old_binary);
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let mut window_builder = WindowBuilder::new()
         .with_title("LANScanner")
         .with_window_icon(load_window_icon())
         .with_decorations(false)
-        .with_inner_size(LogicalSize::new(1180.0, 840.0))
-        .with_min_inner_size(LogicalSize::new(1060.0, 720.0));
+        .with_transparent(true)
+        .with_inner_size(LogicalSize::new(1204.0, 864.0))
+        .with_min_inner_size(LogicalSize::new(1084.0, 744.0));
     #[cfg(target_os = "windows")]
     {
         use tao::platform::windows::WindowBuilderExtWindows;
-        window_builder = window_builder.with_undecorated_shadow(true);
+        // Transparent rounded window draws its own anti-aliased shadow in CSS;
+        // disable rectangular DWM undecorated shadow so no square halo appears on Win10.
+        window_builder = window_builder.with_undecorated_shadow(false);
     }
     if let Some(monitor) = event_loop.primary_monitor() {
         let scale = monitor.scale_factor();
         let screen = monitor.size();
-        let width = 1180.0 * scale;
-        let height = 880.0 * scale;
+        let width = 1204.0 * scale;
+        let height = 864.0 * scale;
         let x = ((f64::from(screen.width) - width) / 2.0).max(0.0) as i32;
         let y = ((f64::from(screen.height) - height) / 2.0).max(0.0) as i32;
         window_builder = window_builder.with_position(PhysicalPosition::new(x, y));
@@ -137,8 +142,13 @@ fn main() {
     let window_proxy = proxy.clone();
     let html = build_html();
 
-    let mut webview_builder = WebViewBuilder::new()
-        .with_background_color((245, 246, 250, 255))
+    let webview_data_dir = resolve_webview_data_dir();
+    let _ = std::fs::create_dir_all(&webview_data_dir);
+    let mut web_context = WebContext::new(Some(webview_data_dir));
+
+    let mut webview_builder = WebViewBuilder::new_with_web_context(&mut web_context)
+        .with_transparent(true)
+        .with_background_color((0, 0, 0, 0))
         .with_custom_protocol("ls".into(), move |_id, request| {
             let path = request.uri().path().to_owned();
             match path.as_str() {
@@ -193,12 +203,21 @@ fn main() {
     }
 
     let mut webview = Some(webview);
+    let mut was_maximized = false;
     event_loop.run(move |event, _elwt, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
             Event::UserEvent(UserEvent::State(json)) => {
                 if let Some(view) = webview.as_ref() {
                     let script = format!("window.__applyState && window.__applyState({json});");
+                    let _ = view.evaluate_script(&script);
+                }
+            }
+            Event::UserEvent(UserEvent::Progress(scanned, total)) => {
+                if let Some(view) = webview.as_ref() {
+                    let script = format!(
+                        "window.__applyProgress && window.__applyProgress({scanned},{total});"
+                    );
                     let _ = view.evaluate_script(&script);
                 }
             }
@@ -212,12 +231,35 @@ fn main() {
                     }
                 }
                 WindowAction::Minimize => window.set_minimized(true),
-                WindowAction::ToggleMaximize => window.set_maximized(!window.is_maximized()),
+                WindowAction::ToggleMaximize => {
+                    let next = !window.is_maximized();
+                    window.set_maximized(next);
+                    was_maximized = next;
+                    if let Some(view) = webview.as_ref() {
+                        let _ = view.evaluate_script(&format!(
+                            "window.__setMaximized && window.__setMaximized({next});"
+                        ));
+                    }
+                }
                 WindowAction::Close => {
                     webview = None;
                     *control_flow = ControlFlow::Exit;
                 }
             },
+            Event::WindowEvent {
+                event: WindowEvent::Resized(_),
+                ..
+            } => {
+                let now_max = window.is_maximized();
+                if now_max != was_maximized {
+                    was_maximized = now_max;
+                    if let Some(view) = webview.as_ref() {
+                        let _ = view.evaluate_script(&format!(
+                            "window.__setMaximized && window.__setMaximized({now_max});"
+                        ));
+                    }
+                }
+            }
             Event::UserEvent(UserEvent::Exit) => {
                 webview = None;
                 *control_flow = ControlFlow::Exit;
@@ -241,6 +283,62 @@ fn main() {
             _ => {}
         }
     });
+}
+
+/// Resolves the WebView2 user-data directory under the user's Windows Documents
+/// folder (`Documents\LANScanner\WebView2`) so launching the portable `.exe`
+/// never pollutes its current directory with a `LANScanner.exe.WebView2` folder.
+fn resolve_webview_data_dir() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(docs) = windows_documents_dir() {
+            return docs.join("LANScanner").join("WebView2");
+        }
+        if let Some(profile) = std::env::var_os("USERPROFILE") {
+            return PathBuf::from(profile)
+                .join("Documents")
+                .join("LANScanner")
+                .join("WebView2");
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home)
+                .join("Documents")
+                .join("LANScanner")
+                .join("WebView2");
+        }
+    }
+    std::env::temp_dir().join("LANScanner").join("WebView2")
+}
+
+#[cfg(target_os = "windows")]
+fn windows_documents_dir() -> Option<PathBuf> {
+    use winreg::{RegKey, enums::HKEY_CURRENT_USER};
+
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let subkey = hkcu
+        .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders")
+        .or_else(|_| {
+            hkcu.open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders")
+        })
+        .ok()?;
+    let raw: String = subkey.get_value("Personal").ok()?;
+    let mut expanded = raw.trim().to_owned();
+    if expanded.is_empty() {
+        return None;
+    }
+    for key in ["USERPROFILE", "HOMEDRIVE", "HOMEPATH", "OneDrive"] {
+        let token = format!("%{key}%");
+        if expanded.contains(&token)
+            && let Some(val) = std::env::var_os(key)
+        {
+            expanded = expanded.replace(&token, &val.to_string_lossy());
+        }
+    }
+    let path = PathBuf::from(expanded);
+    path.is_absolute().then_some(path)
 }
 
 #[cfg(target_os = "windows")]

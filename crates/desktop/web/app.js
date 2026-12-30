@@ -11,9 +11,10 @@
       drawerAnimFor: null,
       helpOpen: false,
       helpAnim: false,
-      logOpen: true,
+      logOpen: loadPref('ls-log-open', '1') !== '0',
       theme: loadTheme(),
       lang: 'zh',
+      prefsSynced: false,
       openDropdown: null,
       lastNoticeSeq: 0,
       toasts: [],
@@ -44,6 +45,21 @@
     try {
       localStorage.setItem('ls-theme', value);
     } catch (e) { /* storage unavailable on opaque origins */ }
+  }
+
+  function loadPref(key, fallback) {
+    try {
+      const val = localStorage.getItem(key);
+      return val != null ? val : fallback;
+    } catch (e) {
+      return fallback;
+    }
+  }
+
+  function savePref(key, value) {
+    try {
+      localStorage.setItem(key, String(value));
+    } catch (e) { /* ignore */ }
   }
 
   // ---------------------------------------------------------------------------
@@ -265,7 +281,7 @@
       busy = true;
       label = t('同步网卡…', 'Refreshing…');
     }
-    return `<span class="status-pill ${busy ? 'busy' : ''}"><span class="dot"></span>${esc(label)}</span>`;
+    return `<span id="status-pill" class="status-pill ${busy ? 'busy' : ''}"><span class="dot"></span><span id="status-pill-text">${esc(label)}</span></span>`;
   }
 
   function header(s) {
@@ -278,7 +294,7 @@
       <div class="brand">
         <div class="brand-logo">${ic('scan', 18)}</div>
         <span class="brand-name">LANScanner</span>
-        <span class="brand-ver">0.7.0</span>
+        <span class="brand-ver">0.8.0 · Fast</span>
       </div>
       <nav class="nav">
         ${navBtn('scan', 'scan', t('扫描', 'Scan'))}
@@ -409,7 +425,7 @@
     const offset = circ * (1 - Math.max(0, Math.min(1, pct / 100)));
 
     let title = t('准备就绪', 'Ready to scan');
-    let sub = `${t('端口', 'Ports')} ${s.ports || '22'} · ${t('并发', 'Workers')} ${s.concurrency || '256'}`;
+    let sub = `${t('端口', 'Ports')} ${s.ports || '22'} · ${t('并发', 'Workers')} ${s.concurrency || '512'}`;
     if (scanning) {
       title = pct > 0 ? `${t('正在扫描', 'Scanning')} ${pct}%` : t('正在扫描…', 'Scanning…');
       const p = s.scan_progress;
@@ -437,16 +453,16 @@
         <div class="ap-top">
           <div style="min-width:0">
             <div class="ap-eyebrow">${t('扫描控制', 'Scan control')}</div>
-            <div class="ap-title">${esc(title)}</div>
-            <div class="ap-sub">${esc(sub)}</div>
+            <div class="ap-title" id="ap-title">${esc(title)}</div>
+            <div class="ap-sub" id="ap-sub">${esc(sub)}</div>
           </div>
           <div class="ring">
             <svg width="62" height="62" viewBox="0 0 62 62">
               <circle class="ring-track" cx="31" cy="31" r="26" fill="none" stroke-width="5"></circle>
-              <circle class="ring-fill" cx="31" cy="31" r="26" fill="none" stroke-width="5"
+              <circle id="ap-ring-fill" class="ring-fill" cx="31" cy="31" r="26" fill="none" stroke-width="5"
                 stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${offset.toFixed(1)}"></circle>
             </svg>
-            <div class="ring-label">${scanning || s.has_scanned ? `${pct}%` : '—'}</div>
+            <div class="ring-label" id="ap-ring-label">${scanning || s.has_scanned ? `${pct}%` : '—'}</div>
           </div>
         </div>
         <div class="ap-actions">
@@ -464,9 +480,9 @@
     const disabled = isBusy();
     const workersValue = (() => {
       const v = parseInt(s.concurrency, 10);
-      return Number.isFinite(v) ? Math.max(16, Math.min(1024, v)) : 256;
+      return Number.isFinite(v) ? Math.max(16, Math.min(2048, v)) : 512;
     })();
-    const workersPct = ((workersValue - 16) / (1024 - 16)) * 100;
+    const workersPct = ((workersValue - 16) / (2048 - 16)) * 100;
     const userOpen = ui.openDropdown === 'user';
 
     return `
@@ -507,10 +523,10 @@
           <div class="field span-3">
             <div class="workers-head">
               <label>${t('并发', 'Workers')}</label>
-              <span class="num" id="workers-num">${esc(s.concurrency || '256')}</span>
+              <span class="num" id="workers-num">${esc(s.concurrency || '512')}</span>
             </div>
             <div class="range-wrap">
-              <input type="range" id="workers-range" min="16" max="1024" step="16" value="${workersValue}" style="--pct:${workersPct}%" ${disabled ? 'disabled' : ''} />
+              <input type="range" id="workers-range" min="16" max="2048" step="16" value="${workersValue}" style="--pct:${workersPct}%" ${disabled ? 'disabled' : ''} />
             </div>
           </div>
 
@@ -528,11 +544,16 @@
           <div class="stat-value"><b>${value}</b>${unit ? `<span>${unit}</span>` : ''}</div>
         </div>
       </div>`;
+    let rateUnit = '';
+    if (s.elapsed_ms != null && s.elapsed_ms > 0 && s.total_targets != null && s.total_targets > 0) {
+      const rate = Math.round((s.total_targets * 1000) / s.elapsed_ms);
+      rateUnit = rate >= 1000 ? `· ${(rate / 1000).toFixed(1)}k/s` : `· ${rate}/s`;
+    }
     return `
       <section class="stats-row">
         ${tile('blue', 'server', t('在线主机', 'Online hosts'), s.online_count, t('台', 'devices'))}
         ${tile('green', 'activity', t('平均延迟', 'Avg latency'), s.avg_latency != null ? s.avg_latency : '--', 'ms')}
-        ${tile('amber', 'clock', t('扫描耗时', 'Duration'), s.elapsed_ms != null ? esc(formatDuration(s.elapsed_ms)) : '--', '')}
+        ${tile('amber', 'clock', t('扫描耗时', 'Duration'), s.elapsed_ms != null ? esc(formatDuration(s.elapsed_ms)) : '--', rateUnit)}
         ${tile('violet', 'target', t('扫描目标', 'Targets'), s.total_targets != null ? s.total_targets : '--', t('个', 'probes'))}
       </section>`;
   }
@@ -596,8 +617,9 @@
     const banner = d.banner && d.banner.trim() ? esc(d.banner.trim()) : t('未获取到 SSH Banner', 'No SSH banner captured');
     const noteChip = d.note && d.note.trim()
       ? `<span class="dc-note" title="${esc(d.note)}">${ic('pencil', 11)} ${esc(d.note.trim())}</span>` : '';
+    const latClass = d.latency != null ? (d.latency <= 20 ? 'fast' : d.latency <= 80 ? 'med' : 'slow') : '';
     const latency = d.latency != null
-      ? `<span class="dc-latency">${ic('activity', 12)} ${d.latency} ms</span>`
+      ? `<span class="dc-latency ${latClass}">${ic('activity', 12)} ${d.latency} ms</span>`
       : `<span class="dc-latency" style="opacity:.55">${ic('activity', 12)} --</span>`;
     return `
       <article class="card device-card">
@@ -639,8 +661,8 @@
       const pct = p && p[1] > 0 ? Math.round((p[0] / p[1]) * 100) : 0;
       const pText = p && p[1] > 0 ? `${p[0]} / ${p[1]} (${pct}%)` : t('正在探测主机…', 'Probing hosts…');
       return emptyState('radar', t('正在扫描局域网…', 'Scanning your LAN…'),
-        `${t('目标', 'Target')} ${esc(s.target)} · ${esc(pText)}`,
-        `<div style="width:260px;height:6px;border-radius:999px;background:var(--surface-3);overflow:hidden;margin-top:8px"><div style="height:100%;width:${pct}%;border-radius:999px;background:var(--panel-grad);transition:width .3s"></div></div>`);
+        `<span id="empty-scan-desc">${t('目标', 'Target')} ${esc(s.target)} · ${esc(pText)}</span>`,
+        `<div style="width:260px;height:6px;border-radius:999px;background:var(--surface-3);overflow:hidden;margin-top:8px"><div id="empty-scan-bar" style="height:100%;width:${pct}%;border-radius:999px;background:var(--panel-grad);transition:width .16s ease"></div></div>`);
     }
     if (!s.has_scanned) {
       if (s.is_refreshing) {
@@ -877,10 +899,11 @@
       { key: 'shell', label: 'Shell', icon: 'terminal', color: '#7c3aed', bg: 'rgba(124,58,237,.12)' },
       { key: 'vscode', label: 'VS Code', icon: 'code', color: '#2563eb', bg: 'rgba(37,99,235,.12)' },
       { key: 'rdp', label: 'RDP', icon: 'screen-share', color: '#0284c7', bg: 'rgba(2,132,199,.12)', hint: t('使用当前用户名/密码通过 Windows 远程桌面连接（mstsc）', 'Connect with Windows Remote Desktop (mstsc) using the current username/password') },
-      { key: 'vnc', label: 'VNC Viewer', icon: 'monitor', color: '#059669', bg: 'rgba(5,150,105,.12)' },
+      { key: 'vnc', label: 'VNC', icon: 'monitor', color: '#059669', bg: 'rgba(5,150,105,.12)' },
       { key: 'mobaxterm', label: 'MobaXterm', icon: 'laptop', color: '#ea580c', bg: 'rgba(234,88,12,.12)' },
       { key: 'docker', label: 'Docker', icon: 'container', color: '#0891b2', bg: 'rgba(8,145,178,.12)' },
       { key: 'rustdesk', label: 'RustDesk', icon: 'desktop', color: '#4f46e5', bg: 'rgba(79,70,229,.12)' },
+      { key: 'web', label: 'Web', icon: 'globe', color: '#0d9488', bg: 'rgba(13,148,136,.12)', anyHost: true, hint: t('在浏览器中打开此设备的 Web 后台', 'Open device web UI in browser') },
     ];
     const pendingHere = ui.pendingLauncher && ui.pendingLauncher.ip === d.ip ? ui.pendingLauncher.tool : null;
     const activeKey = pendingHere || (s.active_launcher && s.active_launcher.ip === d.ip ? s.active_launcher.key : null);
@@ -923,7 +946,7 @@
               <div class="section-label">${t('快速连接', 'Quick connect')}</div>
               <div class="launcher-grid">
                 ${launchers.map(l => `
-                  <button class="launcher ${activeKey === l.key ? 'active' : ''}" data-act="launch" data-ip="${esc(d.ip)}" data-tool="${l.key}" ${busy || !d.ssh_open ? 'disabled' : ''}${l.hint ? ` title="${esc(l.hint)}"` : ''}>
+                  <button class="launcher ${activeKey === l.key ? 'active' : ''}" data-act="${l.key === 'web' ? 'open-web' : 'launch'}" data-ip="${esc(d.ip)}" data-port="${d.port || ''}" data-tool="${l.key}" ${(busy || (!l.anyHost && !d.ssh_open)) ? 'disabled' : ''}${l.hint ? ` title="${esc(l.hint)}"` : ''}>
                     <span class="l-ico" style="color:${l.color};background:${l.bg}">${ic(l.icon, 16)}</span>
                     <span>${activeKey === l.key ? t('连接中…', 'Connecting…') : l.label}</span>
                   </button>`).join('')}
@@ -967,6 +990,7 @@
           <span class="v-arrow">${ic('arrow-right', 14)}</span>
           <span class="v-pill latest">${t('最新', 'Latest')} v${esc(latest)}</span>
         </div>
+        ${u.check_source ? `<div class="update-source">${t('检查源', 'Checked via')}: ${esc(u.check_source)}</div>` : ''}
         ${u.notes ? `<div class="update-notes">${esc(u.notes.trim())}</div>` : ''}
         <div class="update-actions">
           <button class="btn-sm primary" data-act="update-install" ${u.has_asset ? '' : 'disabled'}>${ic('cloud-download', 14)} ${t('下载并更新', 'Download & update')}</button>
@@ -975,8 +999,10 @@
           <button class="btn-sm ghost" data-act="update-close">${t('稍后', 'Later')}</button>
         </div>`;
     } else if (status === 'up_to_date') {
+      const remoteHint = latest ? ` · ${t('远端最新', 'Remote latest')} v${esc(latest)}` : '';
       body = `
-        <div class="update-state ok">${ic('circle-check', 16)}<span>${t('当前已是最新版本', 'You are on the latest version')} v${esc(current)}</span></div>
+        <div class="update-state ok">${ic('circle-check', 16)}<span>${t('当前已是最新版本', 'You are on the latest version')} v${esc(current)}${remoteHint}</span></div>
+        ${u.check_source ? `<div class="update-source">${t('检查源', 'Checked via')}: ${esc(u.check_source)}</div>` : ''}
         <div class="update-actions"><div class="update-spacer"></div><button class="btn-sm ghost" data-act="update-close">${t('关闭', 'Close')}</button></div>`;
     } else if (status === 'error') {
       body = `
@@ -1078,45 +1104,127 @@
   }
 
   // ---------------------------------------------------------------------------
+  // In-place DOM morphing (eliminates full-tree innerHTML flicker on updates)
+  // ---------------------------------------------------------------------------
+  function syncAttributes(oldEl, newEl) {
+    const oldAttrs = oldEl.attributes;
+    for (let i = oldAttrs.length - 1; i >= 0; i--) {
+      const name = oldAttrs[i].name;
+      if (!newEl.hasAttribute(name)) {
+        oldEl.removeAttribute(name);
+      }
+    }
+    const newAttrs = newEl.attributes;
+    for (let i = 0; i < newAttrs.length; i++) {
+      const { name, value } = newAttrs[i];
+      if (oldEl.getAttribute(name) !== value) {
+        oldEl.setAttribute(name, value);
+      }
+    }
+    if (oldEl.tagName === 'INPUT' || oldEl.tagName === 'TEXTAREA') {
+      const isFocused = document.activeElement === oldEl;
+      if (oldEl.type === 'checkbox' || oldEl.type === 'radio') {
+        if (oldEl.checked !== newEl.checked) oldEl.checked = newEl.checked;
+      } else if (!isFocused && oldEl.value !== newEl.value) {
+        oldEl.value = newEl.value;
+      }
+    }
+  }
+
+  function morphNode(oldNode, newNode) {
+    if (oldNode.nodeType !== newNode.nodeType) {
+      oldNode.replaceWith(newNode);
+      return;
+    }
+    if (oldNode.nodeType === Node.TEXT_NODE) {
+      if (oldNode.nodeValue !== newNode.nodeValue) {
+        oldNode.nodeValue = newNode.nodeValue;
+      }
+      return;
+    }
+    if (oldNode.nodeType !== Node.ELEMENT_NODE) {
+      return;
+    }
+    if (oldNode.tagName !== newNode.tagName || oldNode.namespaceURI !== newNode.namespaceURI) {
+      oldNode.replaceWith(newNode);
+      return;
+    }
+    // Skip re-diffing identical SVG icons; replace only when icon markup changed.
+    if (oldNode.tagName === 'svg' || oldNode.namespaceURI === 'http://www.w3.org/2000/svg') {
+      if (oldNode.outerHTML !== newNode.outerHTML) {
+        oldNode.replaceWith(newNode);
+      }
+      return;
+    }
+    syncAttributes(oldNode, newNode);
+    morphChildren(oldNode, newNode);
+  }
+
+  function morphChildren(oldParent, newParent) {
+    const oldChildren = Array.from(oldParent.childNodes);
+    const newChildren = Array.from(newParent.childNodes);
+    const common = Math.min(oldChildren.length, newChildren.length);
+    for (let i = 0; i < common; i++) {
+      morphNode(oldChildren[i], newChildren[i]);
+    }
+    if (newChildren.length > oldChildren.length) {
+      for (let i = oldChildren.length; i < newChildren.length; i++) {
+        oldParent.appendChild(newChildren[i]);
+      }
+    } else if (oldChildren.length > newChildren.length) {
+      for (let i = oldChildren.length - 1; i >= newChildren.length; i--) {
+        oldChildren[i].remove();
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
   // Render
   // ---------------------------------------------------------------------------
-  function render() {
+  let renderScheduled = false;
+  let lastLogCount = 0;
+
+  function renderNow() {
+    renderScheduled = false;
     const s = S.state;
     if (!s) return;
     const app = document.getElementById('app');
     document.body.dataset.theme = ui.theme;
-
-    const active = document.activeElement;
-    const fid = active && active.dataset ? active.dataset.fid : null;
-    let selStart = null;
-    let selEnd = null;
-    if (fid && active.setSelectionRange) {
-      try { selStart = active.selectionStart; selEnd = active.selectionEnd; } catch (e) { /* ignore */ }
-    }
-    const mainEl = document.getElementById('main');
-    const scrollTop = mainEl ? mainEl.scrollTop : 0;
 
     let page = '';
     if (ui.page === 'history') page = historyPage(s);
     else if (ui.page === 'credentials') page = credentialsPage(s);
     else page = scanPage(s);
 
-    app.innerHTML = header(s) + `<main id="main"><div class="page">${page}</div></main>` + drawer(s) + updateModal(s) + helpModal() + dockerModal(s) + toasts();
+    const html =
+      header(s) +
+      `<main id="main"><div class="page">${page}</div></main>` +
+      `<div id="layer-drawer">${drawer(s)}</div>` +
+      `<div id="layer-update">${updateModal(s)}</div>` +
+      `<div id="layer-help">${helpModal()}</div>` +
+      `<div id="layer-docker">${dockerModal(s)}</div>` +
+      `<div id="layer-toasts">${toasts()}</div>`;
 
-    const newMain = document.getElementById('main');
-    if (newMain) newMain.scrollTop = scrollTop;
+    const tpl = document.createElement('template');
+    tpl.innerHTML = html;
+    morphChildren(app, tpl.content);
 
-    if (fid) {
-      const el = app.querySelector(`[data-fid="${fid}"]`);
-      if (el) {
-        el.focus();
-        if (selStart != null && el.setSelectionRange) {
-          try { el.setSelectionRange(selStart, selEnd); } catch (e) { /* ignore */ }
-        }
-      }
+    // Clear one-shot open animations so subsequent state pushes never replay them.
+    if (ui.drawerAnimFor) ui.drawerAnimFor = null;
+    if (ui.helpAnim) ui.helpAnim = false;
+
+    const logCount = (s.logs || []).length;
+    if (logCount !== lastLogCount) {
+      lastLogCount = logCount;
+      const logBody = document.getElementById('log-body');
+      if (logBody) logBody.scrollTop = logBody.scrollHeight;
     }
-    const logBody = document.getElementById('log-body');
-    if (logBody) logBody.scrollTop = logBody.scrollHeight;
+  }
+
+  function render() {
+    if (renderScheduled) return;
+    renderScheduled = true;
+    requestAnimationFrame(renderNow);
   }
 
   // ---------------------------------------------------------------------------
@@ -1140,6 +1248,34 @@
       send({ cmd: 'set_username', value: 'jetson, root' });
     }
   }
+
+  window.__setMaximized = function (isMax) {
+    document.body.classList.toggle('maximized', !!isMax);
+  };
+
+  window.__applyProgress = function (scanned, total) {
+    const s = S.state;
+    if (!s || !s.is_scanning) return;
+    s.scan_progress = [scanned, total];
+    const pct = total > 0 ? Math.max(0, Math.min(100, Math.round((scanned / total) * 100))) : 0;
+    const pillText = document.getElementById('status-pill-text');
+    if (pillText) pillText.textContent = `${t('扫描中', 'Scanning')} ${pct}%`;
+    const apTitle = document.getElementById('ap-title');
+    if (apTitle) apTitle.textContent = pct > 0 ? `${t('正在扫描', 'Scanning')} ${pct}%` : t('正在扫描…', 'Scanning…');
+    const apSub = document.getElementById('ap-sub');
+    if (apSub && total > 0) apSub.textContent = `${scanned} / ${total} · ${t('端口', 'Ports')} ${s.ports} · ${t('并发', 'Workers')} ${s.concurrency}`;
+    const ringLabel = document.getElementById('ap-ring-label');
+    if (ringLabel) ringLabel.textContent = `${pct}%`;
+    const ringFill = document.getElementById('ap-ring-fill');
+    if (ringFill) {
+      const circ = 2 * Math.PI * 26;
+      ringFill.setAttribute('stroke-dashoffset', (circ * (1 - pct / 100)).toFixed(1));
+    }
+    const emptyDesc = document.getElementById('empty-scan-desc');
+    if (emptyDesc && total > 0) emptyDesc.textContent = `${t('目标', 'Target')} ${s.target} · ${scanned} / ${total} (${pct}%)`;
+    const emptyBar = document.getElementById('empty-scan-bar');
+    if (emptyBar) emptyBar.style.width = `${pct}%`;
+  };
 
   window.__applyState = function (s) {
     S.state = s;
@@ -1172,6 +1308,13 @@
     }
     if (ui.drawerIp && !(s.devices || []).some(d => d.ip === ui.drawerIp)) {
       ui.drawerIp = null;
+    }
+    if (!ui.prefsSynced && !s.demo) {
+      ui.prefsSynced = true;
+      const savedPorts = loadPref('ls-ports', '');
+      const savedConc = loadPref('ls-concurrency', '');
+      if (savedPorts && savedPorts !== s.ports) send({ cmd: 'set_ports', value: savedPorts });
+      if (savedConc && savedConc !== s.concurrency) send({ cmd: 'set_concurrency', value: savedConc });
     }
     render();
   };
@@ -1305,7 +1448,21 @@
         }
         break;
       }
-      case 'toggle-log': ui.logOpen = !ui.logOpen; render(); break;
+      case 'open-web': {
+        const ip = ds.ip || ui.drawerIp;
+        if (ip) {
+          const port = parseInt(ds.port, 10);
+          let url = `http://${ip}`;
+          if (port === 443) url = `https://${ip}`;
+          else if (port === 8443) url = `https://${ip}:8443`;
+          else if (port && port !== 22 && port !== 80 && port !== 2222 && port !== 3389 && port !== 5900) {
+            url = `http://${ip}:${port}`;
+          }
+          send({ cmd: 'open_url', url });
+        }
+        break;
+      }
+      case 'toggle-log': ui.logOpen = !ui.logOpen; savePref('ls-log-open', ui.logOpen ? '1' : '0'); render(); break;
       case 'hist-view': send({ cmd: 'view_history', id: ds.id }); ui.page = 'scan'; render(); break;
       case 'hist-delete': send({ cmd: 'delete_history', id: ds.id }); break;
       case 'exit-history': send({ cmd: 'exit_history' }); break;
@@ -1371,20 +1528,24 @@
     }
   }
 
-  // Frameless window: the HTML header drags the window and the outer few
-  // pixels of the viewport act as native resize handles.
-  const EDGE_SIZE = 6;
+  // Frameless transparent rounded window: the outer shadow margin + border acts
+  // as the native resize grip when not maximized.
+  function edgeSize() {
+    return document.body.classList.contains('maximized') ? 0 : 16;
+  }
   const EDGE_CURSOR = {
     n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize',
     ne: 'nesw-resize', sw: 'nesw-resize', nw: 'nwse-resize', se: 'nwse-resize',
   };
   function edgeAt(x, y) {
+    const pad = edgeSize();
+    if (pad === 0) return null;
     const w = window.innerWidth;
     const h = window.innerHeight;
-    const left = x <= EDGE_SIZE;
-    const right = x >= w - EDGE_SIZE;
-    const top = y <= EDGE_SIZE;
-    const bottom = y >= h - EDGE_SIZE;
+    const left = x <= pad;
+    const right = x >= w - pad;
+    const top = y <= pad;
+    const bottom = y >= h - pad;
     if (top && left) return 'nw';
     if (top && right) return 'ne';
     if (bottom && left) return 'sw';
@@ -1443,7 +1604,7 @@
     const value = el.value;
     switch (field) {
       case 'target': send({ cmd: 'set_target', value }); break;
-      case 'ports': send({ cmd: 'set_ports', value }); break;
+      case 'ports': savePref('ls-ports', value); send({ cmd: 'set_ports', value }); break;
       case 'username': send({ cmd: 'set_username', value }); break;
       case 'password': send({ cmd: 'set_password', value }); break;
       case 'vncpass': send({ cmd: 'set_vnc_password', value }); break;
@@ -1466,6 +1627,7 @@
   document.addEventListener('change', (event) => {
     const el = event.target;
     if (el && el.id === 'workers-range') {
+      savePref('ls-concurrency', el.value);
       send({ cmd: 'set_concurrency', value: el.value });
     }
   });
@@ -1474,13 +1636,28 @@
     const el = event.target;
     if (el && el.id === 'workers-range') {
       const v = parseInt(el.value, 10);
-      el.style.setProperty('--pct', `${((v - 16) / (1040 - 16)) * 100}%`);
+      el.style.setProperty('--pct', `${((v - 16) / (2048 - 16)) * 100}%`);
       const num = document.getElementById('workers-num');
       if (num) num.textContent = String(v);
     }
   });
 
   document.addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
+      event.preventDefault();
+      if (ui.page !== 'scan') { ui.page = 'scan'; render(); }
+      const searchEl = document.querySelector('[data-fid="search"]');
+      if (searchEl) { searchEl.focus(); searchEl.select(); }
+      return;
+    }
+    if (event.key === 'F5' || ((event.ctrlKey || event.metaKey) && event.key === 'Enter')) {
+      event.preventDefault();
+      if (S.state && !isBusy() && !S.state.is_refreshing && (S.state.networks || []).length > 0) {
+        if (ui.page !== 'scan') { ui.page = 'scan'; render(); }
+        send({ cmd: 'start_scan' });
+      }
+      return;
+    }
     if (event.key === 'Escape') {
       if (ui.updateOpen && S.state && S.state.update && (S.state.update.status === 'downloading' || S.state.update.status === 'restarting')) {
         return;
@@ -1490,6 +1667,7 @@
       else if (S.state && S.state.docker) { ui.dockerSelected = null; send({ cmd: 'close_docker' }); render(); }
       else if (ui.drawerIp) { ui.drawerIp = null; ui.drawerAnimFor = null; render(); }
       else if (ui.openDropdown) { ui.openDropdown = null; render(); }
+      else if (S.state && S.state.is_scanning) { send({ cmd: 'cancel_scan' }); }
     }
   });
 

@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.8.0] - 2026-12-30
+
+### Added
+
+- Native Win32 networking backend (`GetAdaptersAddresses`, `GetIpNetTable2`, Native Wi-Fi API) replacing PowerShell and `netsh` child processes for adapter detection and neighbor cache collection.
+- Pure-Rust Windows tool discovery (registry `App Paths` / `Uninstall` keys, multi-drive shallow scan, and native `.lnk` shortcut parsing) without spawning PowerShell.
+- Asynchronous LAN hostname resolution (NetBIOS NBSTAT burst + reverse DNS) that enriches discovered device cards in the background after scan completion.
+- Streaming port-scan findings and lightweight progress updates so online hosts and banners appear incrementally without rebuilding the full UI state on every tick.
+- Portable-friendly WebView2 data directory under `Documents\LANScanner\WebView2` so launching `LANScanner.exe` no longer leaves a `LANScanner.exe.WebView2` folder next to the executable.
+
+### Changed
+
+- Increased scan and verification throughput: default scan concurrency raised to `512` (up to `2048`), SSH verification concurrency raised to `64`, with SSH session reuse across multiple passwords for the same username and fast-fail skipping on unreachable hosts.
+- Upgraded the GitHub Releases updater with refreshed acceleration mirrors (`hk.gh-proxy.org`, `gh-proxy.org`, `v6.gh-proxy.org`, etc.), a rate-limit-free `releases.atom` feed fallback, and PE header / size / SHA-256 download validation.
+- UI refinements including scan throughput rate display, color-coded latency badges, persisted preferences, and synced maximize-button state on the frameless window.
+
 ## [0.7.0] - 2026-12-30
 
 ### Added

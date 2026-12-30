@@ -1,5 +1,7 @@
+#[cfg(any(not(target_os = "windows"), test))]
 use std::net::Ipv4Addr;
 
+#[cfg(any(not(target_os = "windows"), test))]
 use ssh_core::scanner::NeighborEvidence;
 #[cfg(any(
     target_os = "macos",
@@ -11,23 +13,11 @@ use super::NeighborEvidenceRow;
 
 #[cfg(target_os = "windows")]
 pub(super) async fn collect_windows_neighbor_rows() -> Vec<NeighborEvidenceRow> {
-    let command = [
-        "Get-NetNeighbor -AddressFamily IPv4 -ErrorAction SilentlyContinue |",
-        "ForEach-Object { \"$($_.IPAddress)|$($_.LinkLayerAddress)|$($_.State)\" }",
-    ]
-    .join(" ");
-
-    let Some(stdout) = super::run_windows_powershell(&command).await else {
-        return Vec::new();
-    };
-
-    stdout
-        .lines()
-        .filter_map(parse_windows_neighbor_row)
-        .collect()
+    // Direct Win32 GetIpNetTable2 (< 0.5 ms, zero PowerShell child processes).
+    super::win_native::collect_windows_neighbor_rows_native()
 }
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(test)]
 pub(super) fn parse_windows_neighbor_row(line: &str) -> Option<NeighborEvidenceRow> {
     let mut parts = line.split('|');
     let ip = parts.next()?.trim();
@@ -165,7 +155,7 @@ async fn collect_neighbor_rows_with_command(
         .collect()
 }
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(test)]
 fn is_unusable_neighbor_state(state: &str) -> bool {
     let state = state.trim();
     if state.is_empty() {
@@ -178,12 +168,14 @@ fn is_unusable_neighbor_state(state: &str) -> bool {
         || lower.contains("invalid")
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
 fn is_valid_neighbor_ip(ip: &str) -> bool {
     ip.parse::<Ipv4Addr>()
         .ok()
         .is_some_and(|addr| !addr.is_loopback() && !addr.is_link_local() && !addr.is_unspecified())
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
 fn normalize_neighbor_mac(raw: &str) -> Option<String> {
     if raw.contains(':') || raw.contains('-') {
         let parts = raw.split([':', '-']).map(str::trim).collect::<Vec<_>>();

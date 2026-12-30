@@ -1,9 +1,10 @@
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use russh::client::{self, AuthResult, Handle};
@@ -18,11 +19,11 @@ use crate::scanner::{Device, DeviceStatus};
 
 use super::{config, key_mgmt};
 
-pub const VERIFY_TIMEOUT: Duration = Duration::from_millis(1500);
-pub const VERIFY_CONCURRENCY: usize = 8;
+pub const VERIFY_TIMEOUT: Duration = Duration::from_millis(1400);
+pub const VERIFY_CONCURRENCY: usize = 16;
 /// Scan verification benefits from checking many hosts at once; SSH handshakes
 /// are cheap and each attempt is bounded by `VERIFY_TIMEOUT`.
-pub const SCAN_VERIFY_CONCURRENCY: usize = 32;
+pub const SCAN_VERIFY_CONCURRENCY: usize = 64;
 pub const LAUNCH_AUTH_TIMEOUT: Duration = Duration::from_secs(10);
 
 const SSH_PORT: u16 = 22;
@@ -339,8 +340,16 @@ pub struct VerifyCredentialPair {
 }
 
 /// Verifies scanned hosts on arbitrary SSH ports, trying each credential pair
-/// in order and stopping at the first successful login. Hosts are verified in
-/// parallel, bounded by `concurrency`.
+/// in order and stopping at the first successful login.
+///
+/// Speed optimizations:
+/// - **Session reuse**: multiple passwords for the same username share a single
+///   SSH TCP + KEX handshake (transparently reconnecting only if the server
+///   closes the session after `MaxAuthTries`).
+/// - **Fast-fail on unreachable hosts**: if TCP/SSH handshake itself fails
+///   (refused / unreachable / timed out), remaining credential pairs for that
+///   host are skipped immediately instead of repeating timeouts.
+/// - **High concurrency**: defaults to 64 concurrent host verifications.
 pub async fn verify_devices_multi<F>(
     targets: &[(String, u16)],
     credentials: &[VerifyCredentialPair],
@@ -360,29 +369,7 @@ where
 
         join_set.spawn(async move {
             let _permit = semaphore.acquire_owned().await.ok();
-            let mut status = DeviceStatus::Denied;
-            let mut matched = None;
-
-            for credential in credentials.iter() {
-                let attempt = verify_target_status(
-                    &ip,
-                    port,
-                    &credential.username,
-                    credential.password.as_deref(),
-                )
-                .await;
-                match attempt {
-                    DeviceStatus::Ready => {
-                        status = DeviceStatus::Ready;
-                        matched = Some(credential.clone());
-                        break;
-                    }
-                    DeviceStatus::Error => status = DeviceStatus::Error,
-                    DeviceStatus::Denied => {}
-                    DeviceStatus::Untested => {}
-                }
-            }
-
+            let (status, matched) = verify_single_host_multi(&ip, port, &credentials).await;
             (ip, status, matched)
         });
     }
@@ -396,6 +383,181 @@ where
     }
     ordered.sort_by(|left, right| left.0.cmp(&right.0));
     ordered
+}
+
+/// Verifies all credential pairs against one host, reusing a single SSH session
+/// across consecutive password pairs that share the same username.
+async fn verify_single_host_multi(
+    ip: &str,
+    port: u16,
+    credentials: &[VerifyCredentialPair],
+) -> (DeviceStatus, Option<VerifyCredentialPair>) {
+    let mut status = DeviceStatus::Denied;
+    let mut idx = 0usize;
+
+    while idx < credentials.len() {
+        let current = &credentials[idx];
+        let trimmed_pw = current
+            .password
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty());
+
+        if trimmed_pw.is_none() {
+            let attempt =
+                verify_target_status(ip, port, &current.username, None).await;
+            match attempt {
+                DeviceStatus::Ready => return (DeviceStatus::Ready, Some(current.clone())),
+                DeviceStatus::Error => status = DeviceStatus::Error,
+                DeviceStatus::Denied | DeviceStatus::Untested => {}
+            }
+            idx += 1;
+            continue;
+        }
+
+        // Group consecutive password pairs with the same username so they share
+        // one SSH KEX handshake.
+        let group_user = current.username.as_str();
+        let mut group_end = idx + 1;
+        while group_end < credentials.len() {
+            let next = &credentials[group_end];
+            let has_pw = next
+                .password
+                .as_deref()
+                .map(str::trim)
+                .is_some_and(|v| !v.is_empty());
+            if next.username == group_user && has_pw {
+                group_end += 1;
+            } else {
+                break;
+            }
+        }
+
+        let batch = &credentials[idx..group_end];
+        match verify_password_batch_reusing_session(ip, port, group_user, batch).await {
+            BatchVerifyOutcome::Matched(pair) => return (DeviceStatus::Ready, Some(pair)),
+            BatchVerifyOutcome::AllDenied => {}
+            BatchVerifyOutcome::HostUnreachable => {
+                return (DeviceStatus::Error, None);
+            }
+            BatchVerifyOutcome::TransientError => {
+                status = DeviceStatus::Error;
+            }
+        }
+
+        idx = group_end;
+    }
+
+    (status, None)
+}
+
+enum BatchVerifyOutcome {
+    Matched(VerifyCredentialPair),
+    AllDenied,
+    HostUnreachable,
+    TransientError,
+}
+
+async fn verify_password_batch_reusing_session(
+    ip: &str,
+    port: u16,
+    username: &str,
+    batch: &[VerifyCredentialPair],
+) -> BatchVerifyOutcome {
+    let mut handle: Option<Handle<VerificationClient>> = None;
+    let mut saw_error = false;
+
+    for pair in batch {
+        let Some(password) = pair
+            .password
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+        else {
+            continue;
+        };
+
+        // Ensure we have an active SSH session; connect once and reuse.
+        if handle.is_none() {
+            match time::timeout(
+                VERIFY_TIMEOUT,
+                connect_client_on_port(ip, port, VERIFY_TIMEOUT),
+            )
+            .await
+            {
+                Ok(Ok(client)) => handle = Some(client),
+                Ok(Err(SshError::Io(err)))
+                    if matches!(
+                        err.kind(),
+                        io::ErrorKind::ConnectionRefused
+                            | io::ErrorKind::HostUnreachable
+                            | io::ErrorKind::NetworkUnreachable
+                            | io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    return BatchVerifyOutcome::HostUnreachable;
+                }
+                Err(_) => return BatchVerifyOutcome::HostUnreachable,
+                Ok(Err(error)) => {
+                    eprintln!("[ERROR] ssh verify connect failed for {ip} as {username}: {error}");
+                    return BatchVerifyOutcome::TransientError;
+                }
+            }
+        }
+
+        let client = handle.as_mut().expect("handle initialized above");
+        match time::timeout(
+            VERIFY_TIMEOUT,
+            authenticate_with_password(client, username, password),
+        )
+        .await
+        {
+            Ok(Ok(true)) => {
+                if let Some(c) = handle.take() {
+                    let _ = disconnect_client(c, "credential verification complete").await;
+                }
+                return BatchVerifyOutcome::Matched(pair.clone());
+            }
+            Ok(Ok(false)) => {
+                // Password rejected; keep the SSH session open for the next password!
+            }
+            Ok(Err(_)) | Err(_) => {
+                // Server likely closed session (e.g. MaxAuthTries reached).
+                // Drop handle and retry this password once on a fresh session.
+                handle = None;
+                match verify_auth_outcome_on_port(
+                    ip,
+                    port,
+                    username,
+                    Some(password),
+                    VERIFY_TIMEOUT,
+                )
+                .await
+                {
+                    Ok(AuthOutcome::Authenticated) => {
+                        return BatchVerifyOutcome::Matched(pair.clone());
+                    }
+                    Ok(AuthOutcome::Denied(_)) => {}
+                    Err(error) => {
+                        eprintln!(
+                            "[ERROR] ssh verify retry failed for {ip} as {username}: {error}"
+                        );
+                        saw_error = true;
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(c) = handle.take() {
+        let _ = disconnect_client(c, "credential verification complete").await;
+    }
+
+    if saw_error {
+        BatchVerifyOutcome::TransientError
+    } else {
+        BatchVerifyOutcome::AllDenied
+    }
 }
 
 async fn verify_target_status(
@@ -574,6 +736,16 @@ impl VerificationClient {
     }
 }
 
+type KnownHostCacheKey = (PathBuf, String, u16);
+
+/// Process-wide in-memory cache + mutex protecting `known_hosts` file access.
+/// Eliminates redundant disk reads/writes and file lock contention when 64 SSH
+/// verification tasks run concurrently.
+fn known_host_cache() -> &'static Mutex<HashMap<KnownHostCacheKey, String>> {
+    static CACHE: OnceLock<Mutex<HashMap<KnownHostCacheKey, String>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 impl client::Handler for VerificationClient {
     type Error = SshError;
 
@@ -581,13 +753,41 @@ impl client::Handler for VerificationClient {
         &mut self,
         server_public_key: &russh::keys::PublicKey,
     ) -> Result<bool, Self::Error> {
+        let key_fingerprint = server_public_key
+            .to_openssh()
+            .unwrap_or_default();
+        let cache_key = (self.known_hosts_path.clone(), self.host.clone(), self.port);
+
+        // Fast path: check in-memory cache first (0 disk I/O).
+        if !key_fingerprint.is_empty()
+            && let Ok(guard) = known_host_cache().lock()
+            && guard.get(&cache_key).map(String::as_str) == Some(key_fingerprint.as_str())
+        {
+            return Ok(true);
+        }
+
+        // Serialized disk update so concurrent verifications never race on the file.
+        let mut guard = known_host_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !key_fingerprint.is_empty()
+            && guard.get(&cache_key).map(String::as_str) == Some(key_fingerprint.as_str())
+        {
+            return Ok(true);
+        }
+
         match known_hosts::check_known_hosts_path(
             &self.host,
             self.port,
             server_public_key,
             &self.known_hosts_path,
         ) {
-            Ok(true) => Ok(true),
+            Ok(true) => {
+                if !key_fingerprint.is_empty() {
+                    guard.insert(cache_key, key_fingerprint);
+                }
+                Ok(true)
+            }
             Ok(false) => {
                 known_hosts::learn_known_hosts_path(
                     &self.host,
@@ -601,7 +801,9 @@ impl client::Handler for VerificationClient {
                         self.host, self.port
                     ))
                 })?;
-
+                if !key_fingerprint.is_empty() {
+                    guard.insert(cache_key, key_fingerprint);
+                }
                 Ok(true)
             }
             Err(error) => {
@@ -626,7 +828,9 @@ impl client::Handler for VerificationClient {
                         self.host, self.port
                     ))
                 })?;
-
+                if !key_fingerprint.is_empty() {
+                    guard.insert(cache_key, key_fingerprint);
+                }
                 Ok(true)
             }
         }

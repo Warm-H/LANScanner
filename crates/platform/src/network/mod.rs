@@ -7,15 +7,16 @@ use std::sync::{Arc, Once};
 
 use ssh_core::network::{self, InterfaceType, NetworkDetector, NetworkInterface};
 use ssh_core::scanner::NeighborEvidence;
+#[cfg(not(target_os = "windows"))]
 use tokio::process::Command;
 
-#[cfg(target_os = "windows")]
-use crate::process;
-#[cfg(target_os = "windows")]
-use std::sync::{Mutex, OnceLock};
-
+mod hostname;
 mod neighbor_cache;
 mod neighbor_rows;
+#[cfg(target_os = "windows")]
+mod win_native;
+
+pub use hostname::resolve_lan_hostnames;
 
 #[cfg(any(target_os = "windows", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,19 +32,12 @@ struct WifiObservation {
     ssid: Option<String>,
 }
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct WindowsRefreshInputs {
     ipv4_snapshot: String,
     wifi_snapshot: String,
     profile_snapshot: String,
-}
-
-#[cfg(target_os = "windows")]
-#[derive(Debug, Clone)]
-struct WindowsRefreshCacheEntry {
-    inputs: WindowsRefreshInputs,
-    interfaces: Vec<NetworkInterface>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,12 +53,12 @@ pub struct NeighborCandidate {
 }
 
 const NEIGHBOR_CANDIDATE_CACHE_PREFIX: &str = "sshscanner-neighbor-candidates";
-const NEIGHBOR_PRIMING_MAX_TARGETS: usize = 256;
+const NEIGHBOR_PRIMING_MAX_TARGETS: usize = 1024;
 const NEIGHBOR_PRIMING_UDP_PORT: u16 = 33434;
-const NEIGHBOR_PRIMING_TIMEOUT_MS: u64 = 800;
-#[cfg(any(test, target_os = "macos"))]
+const NEIGHBOR_PRIMING_TIMEOUT_MS: u64 = 300;
+#[cfg(target_os = "macos")]
 const MACOS_NEIGHBOR_SETTLE_INTERVAL_MS: u64 = 200;
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 const MACOS_NEIGHBOR_SETTLE_STABLE_PASSES: usize = 3;
 
 pub fn ensure_registered() {
@@ -129,6 +123,49 @@ pub async fn discover_online_neighbor_dataset(
     split_neighbor_candidates(candidates)
 }
 
+/// Fires a non-blocking UDP priming burst across the target subnet (< 2 ms)
+/// so the OS kernel resolves L2 ARP entries concurrently with TCP probing.
+pub async fn prime_subnet_neighbors(local_ip: &str, subnet: &str) {
+    let Some(local_ip_addr) = parse_neighbor_candidate_ip(local_ip) else {
+        return;
+    };
+    let Some(subnet_cidr) = parse_ipv4_subnet(subnet) else {
+        return;
+    };
+    attempt_neighbor_priming(local_ip_addr, subnet_cidr).await;
+}
+
+/// Takes an instant snapshot (< 1 ms on Windows via `GetIpNetTable2`) of all
+/// currently resolved L2 neighbors inside `subnet`, excluding `local_ip`.
+pub async fn snapshot_subnet_neighbors(
+    local_ip: &str,
+    subnet: &str,
+) -> (Vec<Ipv4Addr>, HashMap<String, NeighborEvidence>) {
+    let Some(local_ip_addr) = parse_neighbor_candidate_ip(local_ip) else {
+        return (Vec::new(), HashMap::new());
+    };
+    let Some(subnet_cidr) = parse_ipv4_subnet(subnet) else {
+        return (Vec::new(), HashMap::new());
+    };
+
+    let rows = collect_system_neighbor_rows().await;
+    let candidates = build_neighbor_candidates(rows, local_ip_addr, subnet_cidr);
+    let mut ips = Vec::with_capacity(candidates.len());
+    let mut evidence_by_ip = HashMap::with_capacity(candidates.len());
+    for NeighborCandidate { ip, evidence } in candidates {
+        if let Ok(addr) = ip.parse::<Ipv4Addr>() {
+            ips.push(addr);
+        }
+        evidence_by_ip
+            .entry(ip)
+            .and_modify(|current| merge_neighbor_evidence(current, evidence.clone()))
+            .or_insert(evidence);
+    }
+    ips.sort_unstable();
+    ips.dedup();
+    (ips, evidence_by_ip)
+}
+
 pub fn split_neighbor_candidates(
     candidates: Vec<NeighborCandidate>,
 ) -> (Vec<String>, HashMap<String, NeighborEvidence>) {
@@ -161,19 +198,15 @@ impl NetworkDetector for SystemNetworkDetector {
 }
 
 async fn detect_system_interfaces() -> Vec<NetworkInterface> {
-    let interfaces = {
-        #[cfg(target_os = "windows")]
-        {
-            detect_windows_interfaces().await
-        }
+    #[cfg(target_os = "windows")]
+    {
+        detect_windows_interfaces().await
+    }
 
-        #[cfg(not(target_os = "windows"))]
-        {
-            detect_unix_like_interfaces().await
-        }
-    };
-    prime_neighbor_candidate_cache(&interfaces).await;
-    interfaces
+    #[cfg(not(target_os = "windows"))]
+    {
+        detect_unix_like_interfaces().await
+    }
 }
 
 async fn collect_system_neighbor_rows() -> Vec<NeighborEvidenceRow> {
@@ -198,74 +231,14 @@ async fn collect_system_neighbor_rows() -> Vec<NeighborEvidenceRow> {
 
 #[cfg(target_os = "windows")]
 async fn detect_windows_interfaces() -> Vec<NetworkInterface> {
-    let (ipv4_rows, wifi_observations, profiles) = tokio::join!(
-        collect_windows_ipv4_rows(),
-        collect_windows_wifi_observations(),
-        collect_windows_connection_profiles()
-    );
-
-    let Some(ipv4_rows) = ipv4_rows else {
-        return fallback_default_interface();
-    };
-
-    let inputs = build_windows_refresh_inputs(&ipv4_rows, &wifi_observations, &profiles);
-    if let Some(cached) = try_windows_refresh_fast_path(&inputs) {
-        return cached;
+    let native = tokio::task::spawn_blocking(win_native::detect_windows_interfaces_native)
+        .await
+        .unwrap_or_default();
+    if !native.is_empty() {
+        return native;
     }
 
-    let interfaces = build_windows_interfaces_from_rows(&ipv4_rows, &wifi_observations, &profiles);
-
-    if interfaces.is_empty() {
-        fallback_default_interface()
-    } else {
-        remember_windows_refresh_snapshot(inputs, interfaces.clone());
-        interfaces
-    }
-}
-
-#[cfg(target_os = "windows")]
-fn windows_refresh_cache() -> &'static Mutex<Option<WindowsRefreshCacheEntry>> {
-    static CACHE: OnceLock<Mutex<Option<WindowsRefreshCacheEntry>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(None))
-}
-
-#[cfg(target_os = "windows")]
-fn try_windows_refresh_fast_path(inputs: &WindowsRefreshInputs) -> Option<Vec<NetworkInterface>> {
-    let guard = windows_refresh_cache().lock().ok()?;
-    guard
-        .as_ref()
-        .and_then(|cached| (cached.inputs == *inputs).then(|| cached.interfaces.clone()))
-}
-
-#[cfg(target_os = "windows")]
-fn remember_windows_refresh_snapshot(
-    inputs: WindowsRefreshInputs,
-    interfaces: Vec<NetworkInterface>,
-) {
-    if let Ok(mut guard) = windows_refresh_cache().lock() {
-        *guard = Some(WindowsRefreshCacheEntry { inputs, interfaces });
-    }
-}
-
-#[cfg(target_os = "windows")]
-async fn collect_windows_ipv4_rows() -> Option<Vec<String>> {
-    let command = [
-        "$items = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |",
-        "Where-Object { $_.IPAddress -and $_.InterfaceAlias -and $_.IPAddress -ne '127.0.0.1' } |",
-        "ForEach-Object { \"$($_.InterfaceAlias)|$($_.IPAddress)|$($_.PrefixLength)\" };",
-        "$items",
-    ]
-    .join(" ");
-
-    let stdout = run_windows_powershell(&command).await?;
-    Some(
-        stdout
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .map(str::to_owned)
-            .collect(),
-    )
+    fallback_default_interface()
 }
 
 #[cfg(target_os = "windows")]
@@ -278,7 +251,7 @@ fn parse_windows_neighbor_row(line: &str) -> Option<NeighborEvidenceRow> {
     neighbor_rows::parse_windows_neighbor_row(line)
 }
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(test)]
 fn canonical_windows_ipv4_snapshot(rows: &[String]) -> String {
     let mut normalized = rows
         .iter()
@@ -290,7 +263,7 @@ fn canonical_windows_ipv4_snapshot(rows: &[String]) -> String {
     normalized.join("\n")
 }
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(test)]
 fn canonical_windows_wifi_snapshot(wifi_observations: &HashMap<String, WifiObservation>) -> String {
     let mut normalized = wifi_observations
         .iter()
@@ -311,7 +284,7 @@ fn canonical_windows_wifi_snapshot(wifi_observations: &HashMap<String, WifiObser
     normalized.join("\n")
 }
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(test)]
 fn canonical_windows_profile_snapshot(profiles: &HashMap<String, String>) -> String {
     let mut normalized = profiles
         .iter()
@@ -321,7 +294,7 @@ fn canonical_windows_profile_snapshot(profiles: &HashMap<String, String>) -> Str
     normalized.join("\n")
 }
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(test)]
 fn build_windows_refresh_inputs(
     rows: &[String],
     wifi_observations: &HashMap<String, WifiObservation>,
@@ -334,7 +307,7 @@ fn build_windows_refresh_inputs(
     }
 }
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(test)]
 fn parse_windows_ipv4_row(line: &str) -> Option<(&str, &str, u8)> {
     let mut parts = line.split('|');
     let alias = parts.next()?.trim();
@@ -344,7 +317,7 @@ fn parse_windows_ipv4_row(line: &str) -> Option<(&str, &str, u8)> {
     (!alias.is_empty() && !ip.is_empty()).then_some((alias, ip, prefix))
 }
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(test)]
 fn build_windows_interfaces_from_rows(
     rows: &[String],
     wifi_observations: &HashMap<String, WifiObservation>,
@@ -359,7 +332,6 @@ fn build_windows_interfaces_from_rows(
 
         let iface_type = classify_interface(alias);
         let preferred_name = match iface_type {
-            // 只有“明确不可用”的 Wi-Fi 才过滤；若 SSID 解析失败但接口仍可能可用，则保留并回退到 profile/alias。
             InterfaceType::Wifi => match resolve_wifi_candidate(
                 wifi_observations.get(alias),
                 profiles.get(alias).map(String::as_str),
@@ -378,145 +350,6 @@ fn build_windows_interfaces_from_rows(
     }
 
     dedupe_interfaces(interfaces)
-}
-
-#[cfg(target_os = "windows")]
-async fn collect_windows_wifi_observations() -> HashMap<String, WifiObservation> {
-    let Some(stdout) = run_windows_powershell("netsh wlan show interfaces").await else {
-        return HashMap::new();
-    };
-    let mut current_name: Option<String> = None;
-    let mut current_state: Option<String> = None;
-    let mut current_ssid: Option<String> = None;
-    let mut entries = HashMap::new();
-
-    let flush_entry = |entries: &mut HashMap<String, WifiObservation>,
-                       current_name: &mut Option<String>,
-                       current_state: &mut Option<String>,
-                       current_ssid: &mut Option<String>| {
-        if let Some(name) = current_name.take() {
-            let state = current_state.take().unwrap_or_default();
-            let ssid = current_ssid.take().unwrap_or_default();
-
-            let Some(availability) = classify_wifi_availability(&state) else {
-                return;
-            };
-
-            let ssid = if availability == WifiAvailability::Connected && is_valid_ssid(&ssid) {
-                Some(normalize_wifi_name(&ssid))
-            } else {
-                None
-            };
-
-            if !name.trim().is_empty() {
-                entries.insert(name, WifiObservation { availability, ssid });
-            }
-        } else {
-            current_state.take();
-            current_ssid.take();
-        }
-    };
-
-    for line in stdout.lines().map(str::trim) {
-        if line.is_empty() {
-            flush_entry(
-                &mut entries,
-                &mut current_name,
-                &mut current_state,
-                &mut current_ssid,
-            );
-            continue;
-        }
-
-        let Some((key, value)) = split_windows_kv(line) else {
-            continue;
-        };
-
-        let key = key.trim();
-        let value = value.trim();
-        let key_lower = key.to_ascii_lowercase();
-
-        if is_name_key(key, &key_lower) {
-            if current_name.is_some() {
-                flush_entry(
-                    &mut entries,
-                    &mut current_name,
-                    &mut current_state,
-                    &mut current_ssid,
-                );
-            }
-            current_name = Some(value.to_owned());
-        } else if is_state_key(key, &key_lower) {
-            current_state = Some(value.to_owned());
-        } else if is_ssid_key(&key_lower) && is_valid_ssid(value) {
-            current_ssid = Some(value.to_owned());
-        }
-    }
-
-    flush_entry(
-        &mut entries,
-        &mut current_name,
-        &mut current_state,
-        &mut current_ssid,
-    );
-
-    entries
-}
-
-#[cfg(target_os = "windows")]
-fn split_windows_kv(line: &str) -> Option<(&str, &str)> {
-    line.split_once(':')
-        .or_else(|| line.split_once('：'))
-        .map(|(key, value)| (key.trim(), value.trim()))
-}
-
-#[cfg(target_os = "windows")]
-fn is_name_key(raw_key: &str, key_lower: &str) -> bool {
-    key_lower == "name" || raw_key == "名称"
-}
-
-#[cfg(target_os = "windows")]
-fn is_state_key(raw_key: &str, key_lower: &str) -> bool {
-    key_lower == "state" || raw_key == "状态"
-}
-
-#[cfg(target_os = "windows")]
-fn is_ssid_key(key_lower: &str) -> bool {
-    key_lower.starts_with("ssid") && !key_lower.starts_with("bssid")
-}
-
-#[cfg(target_os = "windows")]
-fn is_connected_state(state: &str) -> bool {
-    let state_lower = state.to_ascii_lowercase();
-    state.contains("已连接")
-        || (state_lower.contains("connected") && !state_lower.contains("disconnected"))
-}
-
-#[cfg(target_os = "windows")]
-fn classify_wifi_availability(state: &str) -> Option<WifiAvailability> {
-    let state = state.trim();
-    if state.is_empty() {
-        return None;
-    }
-
-    if is_connected_state(state) {
-        Some(WifiAvailability::Connected)
-    } else if is_explicitly_unavailable_state(state) {
-        Some(WifiAvailability::ExplicitlyUnavailable)
-    } else {
-        None
-    }
-}
-
-#[cfg(target_os = "windows")]
-fn is_explicitly_unavailable_state(state: &str) -> bool {
-    let state_lower = state.to_ascii_lowercase();
-    state.contains("未连接")
-        || state.contains("断开")
-        || state.contains("不可用")
-        || state_lower.contains("disconnected")
-        || state_lower.contains("not connected")
-        || state_lower.contains("not available")
 }
 
 #[cfg(target_os = "windows")]
@@ -539,103 +372,6 @@ fn is_valid_ssid(ssid: &str) -> bool {
 
 fn normalize_wifi_name(ssid: &str) -> String {
     normalize_display_name(ssid).unwrap_or_else(|| ssid.trim().trim_matches('"').trim().to_owned())
-}
-
-#[cfg(target_os = "windows")]
-async fn collect_windows_connection_profiles() -> HashMap<String, String> {
-    let command = [
-        "Get-NetConnectionProfile -ErrorAction SilentlyContinue |",
-        "ForEach-Object { \"$($_.InterfaceAlias)|$($_.Name)\" }",
-    ]
-    .join(" ");
-
-    let Some(stdout) = run_windows_powershell(&command).await else {
-        return HashMap::new();
-    };
-
-    stdout
-        .lines()
-        .filter_map(|line| {
-            let mut parts = line.split('|');
-            let alias = parts.next()?.trim();
-            let profile = parts.next()?.trim();
-
-            (!alias.is_empty() && !profile.is_empty())
-                .then(|| (alias.to_owned(), profile.to_owned()))
-        })
-        .collect()
-}
-
-#[cfg(target_os = "windows")]
-async fn run_windows_powershell(script: &str) -> Option<String> {
-    let wrapped = format!(
-        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); \
-         $OutputEncoding = [Console]::OutputEncoding; \
-         {script}"
-    );
-
-    let mut command = Command::new("powershell");
-    command.args(["-NoProfile", "-Command", &wrapped]);
-    process::hide_console_window_tokio(&mut command);
-    let output = command.output().await.ok()?;
-
-    if !output.status.success() {
-        return None;
-    }
-
-    decode_powershell_output(&output.stdout)
-}
-
-#[cfg(target_os = "windows")]
-fn decode_powershell_output(stdout: &[u8]) -> Option<String> {
-    let bytes = strip_utf8_bom(stdout);
-    if bytes.is_empty() {
-        return Some(String::new());
-    }
-
-    if looks_like_utf16le(bytes) {
-        let utf16_bytes = bytes.strip_prefix(&[0xFF, 0xFE]).unwrap_or(bytes);
-        let utf16 = utf16_bytes
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
-            .collect::<Vec<_>>();
-        return String::from_utf16(&utf16).ok();
-    }
-
-    Some(String::from_utf8_lossy(bytes).into_owned())
-}
-
-#[cfg(target_os = "windows")]
-fn strip_utf8_bom(bytes: &[u8]) -> &[u8] {
-    bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes)
-}
-
-#[cfg(target_os = "windows")]
-fn looks_like_utf16le(bytes: &[u8]) -> bool {
-    if bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE {
-        return true;
-    }
-
-    if bytes.len() < 4 {
-        return false;
-    }
-
-    let sample = bytes.len().min(128);
-    let mut zero_bytes = 0usize;
-    let mut inspected_pairs = 0usize;
-    for chunk in bytes[..sample].chunks(2) {
-        if chunk.len() < 2 {
-            break;
-        }
-        inspected_pairs += 1;
-        if chunk[1] == 0 {
-            zero_bytes += 1;
-        }
-    }
-
-    inspected_pairs >= 4 && zero_bytes * 2 >= inspected_pairs
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -1046,13 +782,13 @@ fn default_interface_name(iface_type: InterfaceType) -> &'static str {
     }
 }
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(test)]
 enum WifiCandidate<'a> {
     Exclude,
     Keep { preferred_name: Option<&'a str> },
 }
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(test)]
 fn resolve_wifi_candidate<'a>(
     observation: Option<&'a WifiObservation>,
     profile_name: Option<&'a str>,
@@ -1313,6 +1049,8 @@ fn remove_neighbor_candidate_cache(local_ip: &str, subnet: &str) {
     neighbor_cache::remove_neighbor_candidate_cache(local_ip, subnet);
 }
 
+#[cfg(test)]
+#[allow(dead_code)]
 async fn prime_neighbor_candidate_cache(interfaces: &[NetworkInterface]) {
     neighbor_cache::prime_neighbor_candidate_cache(interfaces).await;
 }

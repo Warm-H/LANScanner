@@ -179,26 +179,26 @@ async fn prepare_auth(
     }
 }
 
-/// Resolves local launcher paths in the background once so the first click on a
-/// launcher does not pay for the app finder scan.
+/// Resolves local launcher paths in the background in parallel so the first
+/// click on any launcher is instant.
 pub fn prewarm_tool_paths(app_paths: &AppPaths, caches: &Arc<LaunchCaches>) {
-    let app_paths = app_paths.clone();
-    let caches = Arc::clone(caches);
-    tokio::task::spawn_blocking(move || {
-        for tool in [
-            ToolKind::Vscode,
-            ToolKind::Mobaxterm,
-            ToolKind::VncViewer,
-            ToolKind::RustDesk,
-        ] {
-            if caches.cached_tool_path(tool).is_some() {
-                continue;
-            }
+    for tool in [
+        ToolKind::Vscode,
+        ToolKind::Mobaxterm,
+        ToolKind::VncViewer,
+        ToolKind::RustDesk,
+    ] {
+        if caches.cached_tool_path(tool).is_some() {
+            continue;
+        }
+        let app_paths = app_paths.clone();
+        let caches = Arc::clone(caches);
+        tokio::task::spawn_blocking(move || {
             if let Some(path) = find_tool_path(&app_paths, tool) {
                 caches.remember_tool_path(tool, &path);
             }
-        }
-    });
+        });
+    }
 }
 
 /// Resolves the launcher executable and prepares SSH auth concurrently so the

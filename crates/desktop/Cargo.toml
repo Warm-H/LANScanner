@@ -25,8 +25,15 @@ ureq = { version = "2", default-features = false, features = ["tls"] }
 ring = "0.17"
 
 [target.'cfg(windows)'.dependencies]
+winreg.workspace = true
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Com", "Win32_System_Com_StructuredStorage"] }
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Security_Cryptography",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+] }
 
 [build-dependencies]
 winresource = "0.1"

@@ -14,3 +14,13 @@ x11rb = { version = "0.13.2", default-features = false, features = ["shape"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg.workspace = true
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_NetworkManagement_WiFi",
+    "Win32_Networking_WinSock",
+] }
+
+[dev-dependencies]
+tokio-util.workspace = true

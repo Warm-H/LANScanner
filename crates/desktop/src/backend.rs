@@ -8,8 +8,9 @@ use ssh_core::credential::{self, Credential};
 use ssh_core::docker::Container;
 use ssh_core::network::NetworkInterface;
 use ssh_core::scanner::{
-    self, DEFAULT_SWEEP_TIMEOUT, Device, DeviceStatus, LayeredScanDevice, NeighborEvidence,
-    PortScanConfig, SshPortProbeStatus, TcpProbeReport,
+    self, DEFAULT_SWEEP_CONCURRENCY, DEFAULT_SWEEP_TIMEOUT, Device, DeviceStatus, HostProbeFinding,
+    LayeredScanDevice, NeighborEvidence, PortScanConfig, ScanEvent, SshPortProbeStatus,
+    TcpProbeReport,
 };
 use ssh_core::ssh::auth::{SCAN_VERIFY_CONCURRENCY, VerifyCredentialPair};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -34,7 +35,7 @@ const MAX_VERIFY_PASSWORDS: usize = 4;
 const MAX_VERIFY_PAIRS: usize = 8;
 const RUN_LOG_LIMIT: usize = 200;
 const MAX_PROBE_HOSTS: u64 = 4096;
-const DEFAULT_CONCURRENCY: usize = 256;
+const DEFAULT_CONCURRENCY: usize = DEFAULT_SWEEP_CONCURRENCY;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lang {
@@ -104,6 +105,8 @@ struct LiveSnapshot {
 
 pub enum Ev {
     ScanProgress(u64, usize, usize),
+    ScanFinding(u64, HostProbeFinding),
+    ScanBanner(u64, String, u16, String),
     ScanEvidence(u64, HashMap<String, NeighborEvidence>),
     ScanProbe(u64, TcpProbeReport, u64),
     ScanDone(u64),
@@ -222,7 +225,11 @@ pub fn spawn_backend(
         .spawn(move || {
             let rt = tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
-                .worker_threads(4)
+                .worker_threads(
+                    std::thread::available_parallelism()
+                        .map(|n| n.get().clamp(4, 8))
+                        .unwrap_or(6),
+                )
                 .build()
                 .expect("tokio runtime");
             rt.block_on(async move {
@@ -260,7 +267,7 @@ impl App {
             is_refreshing: false,
             target_input: String::new(),
             ports_input: String::from("22"),
-            concurrency_input: String::from("256"),
+            concurrency_input: DEFAULT_CONCURRENCY.to_string(),
             username_input: String::new(),
             password_input: String::new(),
             vnc_enabled: false,
@@ -828,65 +835,80 @@ impl App {
         let token = CancellationToken::new();
         self.cancel_token = Some(token.clone());
         let local_ip = network.local_ip.clone();
-        let ip_range = network.ip_range.clone();
+        let target_subnet = target_text.clone();
 
         let handle = tokio::spawn(async move {
-            let neighbor = {
+            let started = Instant::now();
+
+            // 1. Fire non-blocking UDP ARP priming burst (< 1 ms) concurrently with
+            //    stage-1 TCP probing so the OS ARP table fills during the sweep.
+            let prime_handle = {
                 let local_ip = local_ip.clone();
-                let ip_range = ip_range.clone();
+                let subnet = target_subnet.clone();
                 tokio::spawn(async move {
-                    platform::network::discover_online_neighbor_dataset(&local_ip, &ip_range).await
-                })
-            };
-            let (ptx, mut prx) = unbounded_channel::<(usize, usize)>();
-            let probe = {
-                let probe_token = token.clone();
-                let local_ip = local_ip.clone();
-                let subnet = target_text.clone();
-                tokio::spawn(async move {
-                    let started = Instant::now();
-                    let report = scanner::scan_hosts_ports(
-                        PortScanConfig {
-                            local_ip,
-                            subnet,
-                            ports,
-                            concurrency,
-                            timeout: DEFAULT_SWEEP_TIMEOUT,
-                        },
-                        move |scanned, total| {
-                            let _ = ptx.send((scanned, total));
-                        },
-                        probe_token,
-                    )
-                    .await;
-                    (report, started.elapsed().as_millis() as u64)
+                    platform::network::prime_subnet_neighbors(&local_ip, &subnet).await;
                 })
             };
 
-            loop {
-                tokio::select! {
-                    _ = token.cancelled() => {
-                        neighbor.abort();
-                        probe.abort();
-                        return;
-                    }
-                    maybe = prx.recv() => match maybe {
-                        Some((scanned, total)) => {
-                            let _ = ev_tx.send(Ev::ScanProgress(session, scanned, total));
-                        }
-                        None => break,
-                    }
-                }
+            // 2. Immediately grab any already-cached ARP evidence (< 0.5 ms on Windows)
+            //    so streaming findings already have vendor/MAC identity.
+            let (_, initial_evidence) =
+                platform::network::snapshot_subnet_neighbors(&local_ip, &target_subnet).await;
+            if !initial_evidence.is_empty() && !token.is_cancelled() {
+                let _ = ev_tx.send(Ev::ScanEvidence(session, initial_evidence));
             }
+
+            let ev_tx_stream = ev_tx.clone();
+            let ev_tx_alive = ev_tx.clone();
+            let local_ip_alive = local_ip.clone();
+            let subnet_alive = target_subnet.clone();
+
+            let report = scanner::scan_hosts_ports_streaming(
+                PortScanConfig {
+                    local_ip: local_ip.clone(),
+                    subnet: target_subnet.clone(),
+                    ports,
+                    concurrency,
+                    timeout: DEFAULT_SWEEP_TIMEOUT,
+                },
+                move || async move {
+                    let _ = prime_handle.await;
+                    let (alive_ips, evidence) = platform::network::snapshot_subnet_neighbors(
+                        &local_ip_alive,
+                        &subnet_alive,
+                    )
+                    .await;
+                    if !evidence.is_empty() {
+                        let _ = ev_tx_alive.send(Ev::ScanEvidence(session, evidence));
+                    }
+                    alive_ips
+                },
+                move |event| match event {
+                    ScanEvent::Progress { scanned, total } => {
+                        let _ = ev_tx_stream.send(Ev::ScanProgress(session, scanned, total));
+                    }
+                    ScanEvent::Finding(finding) => {
+                        let _ = ev_tx_stream.send(Ev::ScanFinding(session, finding));
+                    }
+                    ScanEvent::Banner { ip, port, banner } => {
+                        let _ = ev_tx_stream.send(Ev::ScanBanner(session, ip, port, banner));
+                    }
+                },
+                token.clone(),
+            )
+            .await;
+
             if token.is_cancelled() {
                 return;
             }
-            let (report, elapsed): (TcpProbeReport, u64) = probe.await.unwrap_or_default();
-            let (_, evidence) = neighbor.await.unwrap_or_default();
-            if token.is_cancelled() {
-                return;
+            let elapsed = started.elapsed().as_millis() as u64;
+            // One final ultra-fast (< 0.5 ms) ARP table read captures any straggling
+            // L2 responses triggered by the secondary port sweep.
+            let (_, final_evidence) =
+                platform::network::snapshot_subnet_neighbors(&local_ip, &target_subnet).await;
+            if !final_evidence.is_empty() {
+                let _ = ev_tx.send(Ev::ScanEvidence(session, final_evidence));
             }
-            let _ = ev_tx.send(Ev::ScanEvidence(session, evidence));
             let _ = ev_tx.send(Ev::ScanProbe(session, report, elapsed));
             let _ = ev_tx.send(Ev::ScanDone(session));
         });
@@ -1092,12 +1114,76 @@ impl App {
             Ev::ScanProgress(session, scanned, total) => {
                 if session == self.scan_session {
                     self.scan_progress = Some((scanned, total));
+                    // Push lightweight progress directly without full-state JSON rebuild.
+                    let _ = self.proxy.send_event(UserEvent::Progress(scanned, total));
+                }
+            }
+            Ev::ScanFinding(session, finding) => {
+                if session != self.scan_session {
+                    return;
+                }
+                merge_probe_finding(&mut self.probe_info, &finding);
+                if let Some(existing) = self
+                    .online_devices
+                    .iter_mut()
+                    .find(|l| l.device.ip == finding.ip)
+                {
+                    existing.ssh_port_status = SshPortProbeStatus::Open;
+                } else {
+                    let evidence = self.evidence.get(finding.ip.as_str());
+                    let device =
+                        scanner::device_from_identity_evidence(finding.ip.clone(), evidence);
+                    self.online_devices.push(LayeredScanDevice {
+                        device,
+                        ssh_port_status: SshPortProbeStatus::Open,
+                    });
+                    self.online_devices.sort_by(|left, right| {
+                        scanner::compare_devices_by_ip(&left.device, &right.device)
+                    });
+                }
+                self.mark_dirty();
+            }
+            Ev::ScanBanner(session, ip, port, banner) => {
+                if session != self.scan_session {
+                    return;
+                }
+                if let Some(info) = self.probe_info.get_mut(&ip)
+                    && (info.port == port || info.banner.is_none())
+                {
+                    info.banner = Some(banner);
                     self.mark_dirty();
                 }
             }
             Ev::ScanEvidence(session, evidence) => {
                 if session == self.scan_session {
-                    self.evidence = evidence;
+                    for (ip, ev) in evidence {
+                        self.evidence
+                            .entry(ip)
+                            .and_modify(|current| {
+                                if current.mac_address.is_none() {
+                                    current.mac_address = ev.mac_address.clone();
+                                }
+                                if current.hostname.is_none() {
+                                    current.hostname = ev.hostname.clone();
+                                }
+                                if current.mdns_name.is_none() {
+                                    current.mdns_name = ev.mdns_name.clone();
+                                }
+                            })
+                            .or_insert(ev);
+                    }
+                    // Refresh names on already-streamed devices as MAC/OUI evidence arrives.
+                    for layered in &mut self.online_devices {
+                        if let Some(ev) = self.evidence.get(layered.device.ip.as_str()) {
+                            let updated = scanner::classify_device_identity(
+                                layered.device.ip.as_str(),
+                                Some(ev),
+                            );
+                            layered.device.name = updated.display_name;
+                            layered.device.identity_kind = updated.kind;
+                            layered.device.device_type = updated.device_type;
+                        }
+                    }
                     self.mark_dirty();
                 }
             }
@@ -1292,6 +1378,29 @@ impl App {
             ),
         };
         self.push_log("success", summary);
+
+        // Enrich online devices with LAN hostnames (NetBIOS NBSTAT) asynchronously
+        // in the background so scan completion stays instant while device cards gain
+        // real hostnames within ~10-160 ms.
+        if !self.demo_mode && !self.online_devices.is_empty() {
+            let ips: Vec<String> = self
+                .online_devices
+                .iter()
+                .map(|l| l.device.ip.clone())
+                .collect();
+            let local_ip = self
+                .selected_network()
+                .map(|n| n.local_ip.clone())
+                .unwrap_or_default();
+            let session = self.scan_session;
+            let ev_tx = self.ev_tx.clone();
+            tokio::spawn(async move {
+                let names = platform::network::resolve_lan_hostnames(&local_ip, ips).await;
+                if !names.is_empty() {
+                    let _ = ev_tx.send(Ev::ScanEvidence(session, names));
+                }
+            });
+        }
 
         if !self.username_input.trim().is_empty()
             && let Some(pairs) = self.resolve_pairs()

@@ -310,6 +310,7 @@ impl App {
                 )),
                 asset_size: Some(5_346_304),
                 sha256: None,
+                source: Some(String::from("hk.gh-proxy.org 加速")),
             }),
             source: None,
             downloaded: 0,
