@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.7.0] - 2026-12-30
+
+### Added
+
+- In-app update checker backed by GitHub Releases: a header button (with a red dot when a newer version exists), a silent startup check, a dialog with release notes, current/latest version pills, download progress, and one-click download + self-install + restart.
+- Built-in GitHub acceleration mirrors (`gh-proxy.com`, `gh.ddlc.top`, `ghfast.top`, `ghproxy.net`): release metadata is fetched from all mirrors and GitHub direct in parallel (first success wins), and the executable download tries each mirror before falling back to GitHub direct. Downloads are verified by size and, when GitHub provides a digest, SHA-256. `LANScanner.exe.WebView2`-safe restart: old process exits first, then the new build starts; the previous binary is cleaned up on next launch.
+- Frameless window: the native Windows titlebar/border is removed; the in-page header drags the window, double-click toggles maximize, the outer 6 px of the viewport act as resize handles, and minimize / maximize / close buttons live in the header.
+
 ## [0.6.1] - 2026-12-30
 
 ### Added

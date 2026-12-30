@@ -27,6 +27,8 @@
       dockerSelected: null,
       pendingLauncher: null,
       demoInit: false,
+      updateOpen: false,
+      lastUpdateStatus: '',
     },
   };
 
@@ -92,6 +94,10 @@
     github: '<path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/>',
     refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
     power: '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>',
+    'cloud-download': '<path d="M12 13v8l-4-4"/><path d="m12 21 4-4"/><path d="M4.393 15.269A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.436 8.284"/>',
+    'arrow-right': '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+    'win-min': '<path d="M5 12h14"/>',
+    'win-max': '<rect x="5.5" y="5.5" width="13" height="13" rx="1.5"/>',
   };
 
   function ic(name, size = 16, stroke = 2) {
@@ -272,7 +278,7 @@
       <div class="brand">
         <div class="brand-logo">${ic('scan', 18)}</div>
         <span class="brand-name">LANScanner</span>
-        <span class="brand-ver">0.6.1</span>
+        <span class="brand-ver">0.7.0</span>
       </div>
       <nav class="nav">
         ${navBtn('scan', 'scan', t('扫描', 'Scan'))}
@@ -281,10 +287,32 @@
       </nav>
       <div class="header-spacer"></div>
       ${statusPill(s)}
+      ${updateButton(s)}
       <button class="icon-btn" data-act="help-open" title="${t('帮助', 'Help')}">${ic('help', 18)}</button>
       <button class="icon-btn" data-act="lang" title="中文 / English">${ic('languages', 18)}</button>
       <button class="icon-btn" data-act="theme" title="${t('切换主题', 'Toggle theme')}">${ic(ui.theme === 'dark' ? 'sun' : 'moon', 18)}</button>
+      <div class="win-controls">
+        <button class="win-btn" data-act="win-min" title="${t('最小化', 'Minimize')}" aria-label="Minimize">${ic('win-min', 14, 1.6)}</button>
+        <button class="win-btn" data-act="win-max" title="${t('最大化 / 还原', 'Maximize / Restore')}" aria-label="Maximize">${ic('win-max', 13, 1.6)}</button>
+        <button class="win-btn close" data-act="win-close" title="${t('关闭', 'Close')}" aria-label="Close">${ic('x', 16)}</button>
+      </div>
     </header>`;
+  }
+
+  function updateButton(s) {
+    const u = s.update || {};
+    const checking = u.status === 'checking';
+    const downloading = u.status === 'downloading';
+    const hasUpdate = u.status === 'available';
+    const title = hasUpdate
+      ? t(`发现新版本 v${u.latest || ''}`, `Update available: v${u.latest || ''}`)
+      : t('检查更新', 'Check for updates');
+    const icon = checking || downloading
+      ? '<span class="spinner" style="width:15px;height:15px"></span>'
+      : ic('cloud-download', 18);
+    return `<button class="icon-btn update-btn ${hasUpdate ? 'has-update' : ''}" data-act="check-update" title="${esc(title)}">
+      ${icon}${hasUpdate ? '<span class="update-dot"></span>' : ''}
+    </button>`;
   }
 
   // ---------------------------------------------------------------------------
@@ -906,6 +934,83 @@
       </div>`;
   }
 
+  function updateModal(s) {
+    if (!ui.updateOpen) return '';
+    const u = s.update || {};
+    const status = u.status || 'idle';
+    const current = u.current || '';
+    const latest = u.latest || '';
+    const pageUrl = u.page_url || 'https://github.com/Warm-H/LANScanner/releases/latest';
+    const repoIcon = ic('github', 14);
+    const locked = status === 'downloading' || status === 'restarting';
+    let body = '';
+
+    if (status === 'checking') {
+      body = `<div class="update-state"><span class="spinner"></span><span>${t('正在从 GitHub 检查更新（含内置加速源）…', 'Checking GitHub for updates (with built-in mirrors)…')}</span></div>`;
+    } else if (status === 'downloading') {
+      const total = u.total || 0;
+      const got = u.downloaded || 0;
+      const pct = total > 0 ? Math.max(0, Math.min(100, Math.round((got / total) * 100))) : 0;
+      const mb = (value) => (value / 1048576).toFixed(2);
+      const sizeText = total > 0 ? `${mb(got)} / ${mb(total)} MB` : `${mb(got)} MB`;
+      body = `
+        <div class="update-state"><span class="spinner"></span><span>${t('正在下载新版本', 'Downloading')} v${esc(latest)}…</span></div>
+        <div class="update-source">${t('下载源', 'Source')}: ${esc(u.source || t('正在选择可用源…', 'Choosing a source…'))}</div>
+        <div class="update-progress"><div class="update-progress-fill" style="width:${pct}%"></div></div>
+        <div class="update-progress-text">${pct}% · ${sizeText}</div>`;
+    } else if (status === 'restarting') {
+      body = `<div class="update-state"><span class="spinner"></span><span>${t('更新已完成，正在重启应用…', 'Update installed, restarting…')}</span></div>`;
+    } else if (status === 'available') {
+      body = `
+        <div class="update-versions">
+          <span class="v-pill">${t('当前', 'Current')} v${esc(current)}</span>
+          <span class="v-arrow">${ic('arrow-right', 14)}</span>
+          <span class="v-pill latest">${t('最新', 'Latest')} v${esc(latest)}</span>
+        </div>
+        ${u.notes ? `<div class="update-notes">${esc(u.notes.trim())}</div>` : ''}
+        <div class="update-actions">
+          <button class="btn-sm primary" data-act="update-install" ${u.has_asset ? '' : 'disabled'}>${ic('cloud-download', 14)} ${t('下载并更新', 'Download & update')}</button>
+          <button class="btn-sm soft" data-act="open-url" data-url="${esc(pageUrl)}">${repoIcon} ${t('打开发布页', 'Open release page')}</button>
+          <div class="update-spacer"></div>
+          <button class="btn-sm ghost" data-act="update-close">${t('稍后', 'Later')}</button>
+        </div>`;
+    } else if (status === 'up_to_date') {
+      body = `
+        <div class="update-state ok">${ic('circle-check', 16)}<span>${t('当前已是最新版本', 'You are on the latest version')} v${esc(current)}</span></div>
+        <div class="update-actions"><div class="update-spacer"></div><button class="btn-sm ghost" data-act="update-close">${t('关闭', 'Close')}</button></div>`;
+    } else if (status === 'error') {
+      body = `
+        <div class="update-state err">${ic('circle-alert', 16)}<span>${esc(u.error || t('检查更新失败', 'Update check failed'))}</span></div>
+        <div class="update-actions">
+          <button class="btn-sm primary" data-act="update-retry">${ic('refresh', 14)} ${t('重试', 'Retry')}</button>
+          <button class="btn-sm soft" data-act="open-url" data-url="${esc(pageUrl)}">${repoIcon} ${t('打开发布页', 'Open release page')}</button>
+          <div class="update-spacer"></div>
+          <button class="btn-sm ghost" data-act="update-close">${t('关闭', 'Close')}</button>
+        </div>`;
+    } else {
+      body = `
+        <div class="update-state"><span>${t('当前版本', 'Current version')} v${esc(current)}</span></div>
+        <div class="update-actions">
+          <button class="btn-sm primary" data-act="update-retry">${ic('cloud-download', 14)} ${t('检查更新', 'Check for updates')}</button>
+          <div class="update-spacer"></div>
+          <button class="btn-sm ghost" data-act="update-close">${t('关闭', 'Close')}</button>
+        </div>`;
+    }
+
+    return `
+      <div class="backdrop center anim" data-act="backdrop" data-target="update">
+        <div class="modal update-modal" data-stop="1">
+          <div class="modal-head">
+            <span style="color:var(--accent)">${ic('cloud-download', 18)}</span>
+            <span class="title">${t('检查更新', 'Check for updates')}</span>
+            <div class="grow"></div>
+            ${locked ? '' : `<button class="icon-btn" data-act="update-close">${ic('x', 18)}</button>`}
+          </div>
+          <div class="modal-body">${body}</div>
+        </div>
+      </div>`;
+  }
+
   function helpModal() {
     if (!ui.helpOpen) return '';
     const step = (num, text) => `<div class="help-step"><div class="num">${num}</div><div class="txt">${text}</div></div>`;
@@ -996,7 +1101,7 @@
     else if (ui.page === 'credentials') page = credentialsPage(s);
     else page = scanPage(s);
 
-    app.innerHTML = header(s) + `<main id="main"><div class="page">${page}</div></main>` + drawer(s) + helpModal() + dockerModal(s) + toasts();
+    app.innerHTML = header(s) + `<main id="main"><div class="page">${page}</div></main>` + drawer(s) + updateModal(s) + helpModal() + dockerModal(s) + toasts();
 
     const newMain = document.getElementById('main');
     if (newMain) newMain.scrollTop = scrollTop;
@@ -1029,6 +1134,7 @@
       if (ready) { ui.drawerIp = ready.ip; ui.drawerAnimFor = ready.ip; }
     }
     if (scene === 'help') { ui.helpOpen = true; ui.helpAnim = true; }
+    if (scene === 'update') { ui.updateOpen = true; ui.lastUpdateStatus = 'available'; }
     if (scene === 'users') {
       ui.openDropdown = 'user';
       send({ cmd: 'set_username', value: 'jetson, root' });
@@ -1043,6 +1149,19 @@
     if (s.notice && s.notice.seq !== ui.lastNoticeSeq) {
       ui.lastNoticeSeq = s.notice.seq;
       pushToast(s.notice.tone || 'info', s.notice.message);
+    }
+    const upd = s.update || {};
+    const updStatus = upd.status || 'idle';
+    if (updStatus !== ui.lastUpdateStatus) {
+      const prev = ui.lastUpdateStatus;
+      ui.lastUpdateStatus = updStatus;
+      if (updStatus === 'available' && prev !== 'available') {
+        ui.updateOpen = true;
+      } else if (updStatus === 'up_to_date') {
+        pushToast('info', `${t('当前已是最新版本', 'Already up to date')} v${upd.current || ''}`);
+      } else if (updStatus === 'error' && upd.error) {
+        pushToast('error', upd.error);
+      }
     }
     if (ui.pendingLauncher && !s.is_connecting) ui.pendingLauncher = null;
     if (s.docker) {
@@ -1070,6 +1189,39 @@
         ui.openDropdown = null;
         if (ds.page !== 'credentials') { ui.editingUser = null; ui.editPassword = ''; }
         render();
+        break;
+      }
+      case 'win-min': send({ cmd: 'window_minimize' }); break;
+      case 'win-max': send({ cmd: 'window_toggle_max' }); break;
+      case 'win-close': send({ cmd: 'window_close' }); break;
+      case 'check-update': {
+        if (s.update && s.update.status === 'available') {
+          ui.updateOpen = true;
+          render();
+        } else if (s.update && (s.update.status === 'downloading' || s.update.status === 'checking')) {
+          ui.updateOpen = true;
+          render();
+        } else {
+          ui.updateOpen = true;
+          ui.lastUpdateStatus = 'checking';
+          send({ cmd: 'check_update' });
+          render();
+        }
+        break;
+      }
+      case 'update-close': {
+        ui.updateOpen = false;
+        render();
+        break;
+      }
+      case 'update-retry': {
+        ui.lastUpdateStatus = 'checking';
+        send({ cmd: 'check_update' });
+        render();
+        break;
+      }
+      case 'update-install': {
+        send({ cmd: 'install_update' });
         break;
       }
       case 'refresh-net': {
@@ -1211,12 +1363,63 @@
         if (target === 'drawer') { ui.drawerIp = null; ui.drawerAnimFor = null; }
         if (target === 'help') { ui.helpOpen = false; ui.helpAnim = false; }
         if (target === 'docker') { ui.dockerSelected = null; send({ cmd: 'close_docker' }); }
+        if (target === 'update') ui.updateOpen = false;
         render();
         break;
       }
       default: break;
     }
   }
+
+  // Frameless window: the HTML header drags the window and the outer few
+  // pixels of the viewport act as native resize handles.
+  const EDGE_SIZE = 6;
+  const EDGE_CURSOR = {
+    n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize',
+    ne: 'nesw-resize', sw: 'nesw-resize', nw: 'nwse-resize', se: 'nwse-resize',
+  };
+  function edgeAt(x, y) {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const left = x <= EDGE_SIZE;
+    const right = x >= w - EDGE_SIZE;
+    const top = y <= EDGE_SIZE;
+    const bottom = y >= h - EDGE_SIZE;
+    if (top && left) return 'nw';
+    if (top && right) return 'ne';
+    if (bottom && left) return 'sw';
+    if (bottom && right) return 'se';
+    if (top) return 'n';
+    if (bottom) return 's';
+    if (left) return 'w';
+    if (right) return 'e';
+    return null;
+  }
+  function isHeaderDragTarget(target) {
+    if (!target || !target.closest) return false;
+    if (!target.closest('.app-header')) return false;
+    return !target.closest('button, a, input, textarea, select, .nav, .status-pill, .win-controls');
+  }
+  document.addEventListener('mousemove', (event) => {
+    const edge = edgeAt(event.clientX, event.clientY);
+    document.body.style.cursor = edge ? EDGE_CURSOR[edge] : '';
+  });
+  document.addEventListener('mousedown', (event) => {
+    if (event.button !== 0) return;
+    const edge = edgeAt(event.clientX, event.clientY);
+    if (edge) {
+      event.preventDefault();
+      send({ cmd: 'window_resize', edge });
+      return;
+    }
+    if (isHeaderDragTarget(event.target)) {
+      event.preventDefault();
+      send({ cmd: 'window_drag' });
+    }
+  });
+  document.addEventListener('dblclick', (event) => {
+    if (isHeaderDragTarget(event.target)) send({ cmd: 'window_toggle_max' });
+  });
 
   document.addEventListener('click', (event) => {
     const target = event.target.closest ? event.target.closest('[data-act]') : null;
@@ -1279,7 +1482,11 @@
 
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
-      if (ui.helpOpen) { ui.helpOpen = false; ui.helpAnim = false; render(); }
+      if (ui.updateOpen && S.state && S.state.update && (S.state.update.status === 'downloading' || S.state.update.status === 'restarting')) {
+        return;
+      }
+      if (ui.updateOpen) { ui.updateOpen = false; render(); }
+      else if (ui.helpOpen) { ui.helpOpen = false; ui.helpAnim = false; render(); }
       else if (S.state && S.state.docker) { ui.dockerSelected = null; send({ cmd: 'close_docker' }); render(); }
       else if (ui.drawerIp) { ui.drawerIp = null; ui.drawerAnimFor = null; render(); }
       else if (ui.openDropdown) { ui.openDropdown = null; render(); }

@@ -21,6 +21,8 @@ ipnet = "2.11"
 ssh_core = { path = "../core", package = "lanscanner-core" }
 platform = { path = "../platform", package = "lanscanner-platform" }
 image = { version = "0.25", default-features = false, features = ["png"] }
+ureq = { version = "2", default-features = false, features = ["tls"] }
+ring = "0.17"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"

@@ -11,7 +11,7 @@ use ssh_core::ssh::auth::VerifyCredentialPair;
 
 use crate::data::{self, HistoryDevice, ScanComparison, ScanHistoryEntry};
 
-use super::{App, LogEntry, ProbeInfo};
+use super::{App, LogEntry, ProbeInfo, UpdateState};
 
 impl App {
     pub(super) fn seed_demo(&mut self) {
@@ -291,5 +291,30 @@ impl App {
                 ],
             },
         ];
+    }
+
+    /// Sample state for `--demo update`, showing the update prompt.
+    pub(super) fn seed_demo_update(&mut self) {
+        self.update = UpdateState {
+            status: "available",
+            info: Some(crate::update::ReleaseInfo {
+                tag: String::from("v0.7.1"),
+                version: String::from("0.7.1"),
+                name: String::from("LANScanner v0.7.1"),
+                notes: String::from(
+                    "## 更新内容\n\n- 内置 GitHub 加速源，检测与下载更新更快更稳\n- 无边框窗口：标题栏融入应用界面\n- 网卡刷新与连接速度优化\n- 修复若干界面细节",
+                ),
+                page_url: String::from("https://github.com/Warm-H/LANScanner/releases/tag/v0.7.1"),
+                asset_url: Some(String::from(
+                    "https://github.com/Warm-H/LANScanner/releases/download/v0.7.1/LANScanner.exe",
+                )),
+                asset_size: Some(5_346_304),
+                sha256: None,
+            }),
+            source: None,
+            downloaded: 0,
+            total: None,
+            error: None,
+        };
     }
 }

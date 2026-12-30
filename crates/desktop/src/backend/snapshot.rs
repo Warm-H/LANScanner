@@ -5,12 +5,28 @@ use serde_json::{Value, json};
 use ssh_core::scanner::{LayeredScanDevice, SshPortProbeStatus};
 
 use crate::data;
+use crate::update;
 
 use super::util::{device_sort_key, iface_key, ssh_status_key, status_key};
 use super::{App, Lang};
 
 impl App {
     pub(super) fn build_state(&self) -> Value {
+        let update_info = self.update.info.as_ref();
+        let update_state = json!({
+            "status": self.update.status,
+            "current": update::current_version(),
+            "latest": update_info.map(|info| info.version.clone()),
+            "tag": update_info.map(|info| info.tag.clone()),
+            "name": update_info.map(|info| info.name.clone()),
+            "notes": update_info.map(|info| info.notes.clone()),
+            "page_url": update_info.map(|info| info.page_url.clone()),
+            "has_asset": update_info.is_some_and(|info| info.asset_url.is_some()),
+            "source": self.update.source,
+            "downloaded": self.update.downloaded,
+            "total": self.update.total,
+            "error": self.update.error,
+        });
         let networks: Vec<Value> = self
             .networks
             .iter()
@@ -179,6 +195,7 @@ impl App {
             "logs": logs,
             "notice": self.notice.as_ref().map(|n| json!({"tone": n.tone, "message": n.message, "seq": n.seq})),
             "docker": docker,
+            "update": update_state,
         })
     }
 

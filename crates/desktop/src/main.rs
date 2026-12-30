@@ -7,18 +7,56 @@ mod backend;
 mod connect;
 mod data;
 mod rdp;
+mod update;
 
 use std::borrow::Cow;
 use tao::dpi::{LogicalSize, PhysicalPosition};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
-use tao::window::WindowBuilder;
+use tao::window::{ResizeDirection, WindowBuilder};
 use tokio::sync::mpsc::unbounded_channel;
 use wry::WebViewBuilder;
 
 pub enum UserEvent {
     State(String),
     Capture(String),
+    WindowAction(WindowAction),
+    Exit,
+}
+
+/// Commands from the in-page titlebar (the window is undecorated, so the HTML
+/// header drives dragging, edge resizing and the minimize/maximize/close buttons).
+pub enum WindowAction {
+    Drag,
+    Resize(ResizeDirection),
+    Minimize,
+    ToggleMaximize,
+    Close,
+}
+
+fn window_action_from_cmd(value: &serde_json::Value) -> Option<WindowAction> {
+    let cmd = value.get("cmd").and_then(serde_json::Value::as_str)?;
+    match cmd {
+        "window_drag" => Some(WindowAction::Drag),
+        "window_minimize" => Some(WindowAction::Minimize),
+        "window_toggle_max" => Some(WindowAction::ToggleMaximize),
+        "window_close" => Some(WindowAction::Close),
+        "window_resize" => {
+            let direction = match value.get("edge").and_then(serde_json::Value::as_str)? {
+                "n" => ResizeDirection::North,
+                "s" => ResizeDirection::South,
+                "e" => ResizeDirection::East,
+                "w" => ResizeDirection::West,
+                "ne" => ResizeDirection::NorthEast,
+                "nw" => ResizeDirection::NorthWest,
+                "se" => ResizeDirection::SouthEast,
+                "sw" => ResizeDirection::SouthWest,
+                _ => return None,
+            };
+            Some(WindowAction::Resize(direction))
+        }
+        _ => None,
+    }
 }
 
 const WINDOW_ICON_PNG: &[u8] = include_bytes!("../../platform/assets/lanscanner_256.png");
@@ -68,12 +106,20 @@ fn main() {
         index += 1;
     }
 
+    update::cleanup_old_binary();
+
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let mut window_builder = WindowBuilder::new()
         .with_title("LANScanner")
         .with_window_icon(load_window_icon())
+        .with_decorations(false)
         .with_inner_size(LogicalSize::new(1180.0, 840.0))
         .with_min_inner_size(LogicalSize::new(1060.0, 720.0));
+    #[cfg(target_os = "windows")]
+    {
+        use tao::platform::windows::WindowBuilderExtWindows;
+        window_builder = window_builder.with_undecorated_shadow(true);
+    }
     if let Some(monitor) = event_loop.primary_monitor() {
         let scale = monitor.scale_factor();
         let screen = monitor.size();
@@ -88,6 +134,7 @@ fn main() {
     let proxy = event_loop.create_proxy();
     let (cmd_tx, cmd_rx) = unbounded_channel::<serde_json::Value>();
     let api_tx = cmd_tx.clone();
+    let window_proxy = proxy.clone();
     let html = build_html();
 
     let mut webview_builder = WebViewBuilder::new()
@@ -97,7 +144,12 @@ fn main() {
             match path.as_str() {
                 "/api" => {
                     if let Ok(value) = serde_json::from_slice::<serde_json::Value>(request.body()) {
-                        let _ = api_tx.send(value);
+                        // Window controls are handled directly on the UI thread.
+                        if let Some(action) = window_action_from_cmd(&value) {
+                            let _ = window_proxy.send_event(UserEvent::WindowAction(action));
+                        } else {
+                            let _ = api_tx.send(value);
+                        }
                     }
                     wry::http::Response::builder()
                         .header("Content-Type", "application/json")
@@ -149,6 +201,26 @@ fn main() {
                     let script = format!("window.__applyState && window.__applyState({json});");
                     let _ = view.evaluate_script(&script);
                 }
+            }
+            Event::UserEvent(UserEvent::WindowAction(action)) => match action {
+                WindowAction::Drag => {
+                    let _ = window.drag_window();
+                }
+                WindowAction::Resize(direction) => {
+                    if !window.is_maximized() {
+                        let _ = window.drag_resize_window(direction);
+                    }
+                }
+                WindowAction::Minimize => window.set_minimized(true),
+                WindowAction::ToggleMaximize => window.set_maximized(!window.is_maximized()),
+                WindowAction::Close => {
+                    webview = None;
+                    *control_flow = ControlFlow::Exit;
+                }
+            },
+            Event::UserEvent(UserEvent::Exit) => {
+                webview = None;
+                *control_flow = ControlFlow::Exit;
             }
             Event::UserEvent(UserEvent::Capture(path)) => {
                 if let Some(view) = webview.as_ref()

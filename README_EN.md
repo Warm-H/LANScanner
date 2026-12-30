@@ -17,6 +17,7 @@ If you frequently switch between development boards, minicomputers, Raspberry Pi
 - 🗂 **SSH Credential Management:** Frequently used usernames and passwords can be centrally stored and managed, and several usernames can be multi-selected for verification at once.
 - 🖥 **Modern Desktop UI:** A bundled HTML/CSS/JS interface rendered by the system WebView2 (Edge), with light/dark themes and Chinese/English switching.
 - 🐳 **Docker Container Connection:** Detects Docker on the target device and supports one-click remote login to Docker containers (via the VS Code Dev Containers extension).
+- 🔄 **Built-in Updates:** Checks GitHub Releases for new versions and installs them in one click. Several GitHub acceleration mirrors are built in; checks and downloads pick a working source and fall back to GitHub direct on failure.
 
 ### Demo
 
@@ -35,13 +36,15 @@ Download and double-click `LANScanner.exe` — no installer needed. The system n
 
 Only Windows builds are published for now; macOS / Linux users can build from source as described below.
 
+Updates are built in: shortly after launch the app checks GitHub Releases in the background (a red dot appears on the header update button and a prompt opens when a newer version exists), and the update button in the header runs a manual check at any time. Checks and downloads prefer the built-in GitHub acceleration mirrors and fall back to GitHub direct when needed.
+
 ---
 
 ## 🚀 Usage
 
 1. **Launch the application.** The window appears immediately; adapters are filled in once background detection finishes.
 
-2. **Choose a network:** Pick the network interface to scan in the Adapter dropdown on the Scan page. The button on its right re-enumerates local adapters.
+2. **Choose a network:** Pick the network interface to scan in the Adapter dropdown on the Scan page. The button on its right re-enumerates local adapters. The cloud icon on the right of the header checks for and installs updates.
 
    <p align="center"><img src="./picture/ui-scan.jpg" alt="Scan page" /></p>
 

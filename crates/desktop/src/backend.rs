@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -17,6 +18,7 @@ use tokio_util::sync::CancellationToken;
 use crate::UserEvent;
 use crate::connect::{self, LaunchCtx};
 use crate::data::{self, HistoryDevice, ScanComparison, ScanHistoryEntry};
+use crate::update;
 
 mod demo;
 mod snapshot;
@@ -111,6 +113,36 @@ pub enum Ev {
     DockerLoaded(String, Result<Vec<Container>, String>),
     DockerAttached(String, Result<String, String>),
     NetworksDetected(Vec<NetworkInterface>),
+    UpdateChecked(Result<update::ReleaseInfo, String>, bool),
+    UpdateSource(String),
+    UpdateProgress(u64, Option<u64>),
+    UpdateInstalled(Result<PathBuf, String>),
+}
+
+/// State of the GitHub release update check / self-update flow.
+#[derive(Debug, Clone)]
+struct UpdateState {
+    /// idle | checking | available | up_to_date | error | downloading | restarting
+    status: &'static str,
+    info: Option<update::ReleaseInfo>,
+    /// Mirror label currently used for the download (e.g. `gh-proxy.com 加速（1/5）`).
+    source: Option<String>,
+    downloaded: u64,
+    total: Option<u64>,
+    error: Option<String>,
+}
+
+impl Default for UpdateState {
+    fn default() -> Self {
+        Self {
+            status: "idle",
+            info: None,
+            source: None,
+            downloaded: 0,
+            total: None,
+            error: None,
+        }
+    }
 }
 
 pub struct App {
@@ -174,6 +206,7 @@ pub struct App {
     notice: Option<Notice>,
     notice_seq: u64,
     docker: Option<DockerView>,
+    update: UpdateState,
 
     dirty: bool,
     last_push: Instant,
@@ -273,11 +306,15 @@ impl App {
             notice: None,
             notice_seq: 0,
             docker: None,
+            update: UpdateState::default(),
             dirty: true,
             last_push: Instant::now() - Duration::from_secs(1),
         };
         if app.demo_mode {
             app.seed_demo();
+            if app.demo.as_deref() == Some("update") {
+                app.seed_demo_update();
+            }
         }
         app
     }
@@ -296,6 +333,17 @@ impl App {
             self.refresh_networks();
             self.push_state_now();
             connect::prewarm_tool_paths(&self.app_paths, &self.launch_caches);
+            // Silent check after startup: only surfaces to the user when a newer
+            // release is available; failures stay quiet.
+            let ev_tx = self.ev_tx.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                let result = tokio::task::spawn_blocking(update::fetch_latest)
+                    .await
+                    .map_err(|error| error.to_string())
+                    .and_then(|result| result);
+                let _ = ev_tx.send(Ev::UpdateChecked(result, false));
+            });
         }
         let mut ticker = tokio::time::interval(Duration::from_millis(50));
         loop {
@@ -382,6 +430,8 @@ impl App {
 
         match cmd.as_str() {
             "ready" => self.push_state_now(),
+            "check_update" => self.start_update_check(true),
+            "install_update" => self.start_update_install(),
             "refresh_networks" => {
                 self.refresh_networks();
                 self.push_state_now();
@@ -1025,6 +1075,20 @@ impl App {
     fn handle_event(&mut self, ev: Ev) {
         match ev {
             Ev::NetworksDetected(networks) => self.apply_detected_networks(networks),
+            Ev::UpdateChecked(result, manual) => self.handle_update_checked(result, manual),
+            Ev::UpdateSource(label) => {
+                self.update.source = Some(label);
+                self.update.downloaded = 0;
+                self.mark_dirty();
+            }
+            Ev::UpdateProgress(downloaded, total) => {
+                self.update.downloaded = downloaded;
+                if total.is_some() {
+                    self.update.total = total;
+                }
+                self.mark_dirty();
+            }
+            Ev::UpdateInstalled(result) => self.handle_update_installed(result),
             Ev::ScanProgress(session, scanned, total) => {
                 if session == self.scan_session {
                     self.scan_progress = Some((scanned, total));
@@ -1244,6 +1308,158 @@ impl App {
             }
         }
         self.mark_dirty();
+    }
+
+    // ------------------------------------------------------------------
+    // Update (GitHub Releases)
+    // ------------------------------------------------------------------
+
+    /// Checks the latest GitHub release. Manual checks surface errors and an
+    /// "up to date" result; the automatic startup check stays silent unless a
+    /// newer version exists.
+    fn start_update_check(&mut self, manual: bool) {
+        if matches!(
+            self.update.status,
+            "checking" | "downloading" | "restarting"
+        ) {
+            return;
+        }
+        self.update.status = "checking";
+        self.update.error = None;
+        self.mark_dirty();
+        self.push_state_now();
+        let ev_tx = self.ev_tx.clone();
+        tokio::spawn(async move {
+            let result = tokio::task::spawn_blocking(update::fetch_latest)
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result);
+            let _ = ev_tx.send(Ev::UpdateChecked(result, manual));
+        });
+    }
+
+    fn handle_update_checked(&mut self, result: Result<update::ReleaseInfo, String>, manual: bool) {
+        match result {
+            Ok(info) => {
+                let newer = update::is_newer(&info.version, update::current_version());
+                self.update.info = Some(info);
+                self.update.error = None;
+                self.update.status = if newer {
+                    "available"
+                } else if manual {
+                    "up_to_date"
+                } else {
+                    "idle"
+                };
+            }
+            Err(error) => {
+                self.update.info = None;
+                if manual {
+                    self.update.status = "error";
+                    self.update.error = Some(error);
+                } else {
+                    self.update.status = "idle";
+                }
+            }
+        }
+        self.mark_dirty();
+    }
+
+    fn start_update_install(&mut self) {
+        if self.update.status != "available" {
+            if !matches!(
+                self.update.status,
+                "downloading" | "restarting" | "checking"
+            ) {
+                self.set_notice(
+                    "info",
+                    self.lang.t("当前已是最新版本", "Already up to date"),
+                );
+            }
+            return;
+        }
+        let Some(info) = self.update.info.clone() else {
+            return;
+        };
+        let Some(asset_url) = info.asset_url.clone() else {
+            self.update.status = "error";
+            self.update.error = Some(
+                self.lang
+                    .t(
+                        "该版本没有可下载的安装包，请前往发布页下载",
+                        "This release has no downloadable package; open the release page instead",
+                    )
+                    .to_owned(),
+            );
+            self.mark_dirty();
+            return;
+        };
+
+        self.update.status = "downloading";
+        self.update.downloaded = 0;
+        self.update.total = info.asset_size;
+        self.update.source = None;
+        self.update.error = None;
+        self.mark_dirty();
+        self.push_state_now();
+
+        let ev_tx = self.ev_tx.clone();
+        tokio::spawn(async move {
+            let progress_tx = ev_tx.clone();
+            let source_tx = ev_tx.clone();
+            let result = tokio::task::spawn_blocking(move || -> Result<PathBuf, String> {
+                let destination = update::staged_binary_path()?;
+                update::download_with_fallback(
+                    &asset_url,
+                    &destination,
+                    info.asset_size,
+                    &|downloaded, total| {
+                        let _ = progress_tx.send(Ev::UpdateProgress(downloaded, total));
+                    },
+                    &|label, attempt, total| {
+                        let _ = source_tx
+                            .send(Ev::UpdateSource(format!("{label}（{attempt}/{total}）")));
+                    },
+                )?;
+                if let Some(expected) = info.sha256.as_deref()
+                    && let Err(error) = update::verify_sha256(&destination, expected)
+                {
+                    let _ = std::fs::remove_file(&destination);
+                    return Err(error);
+                }
+                update::apply_update(&destination)
+            })
+            .await
+            .map_err(|error| error.to_string())
+            .and_then(|result| result);
+            let _ = ev_tx.send(Ev::UpdateInstalled(result));
+        });
+    }
+
+    fn handle_update_installed(&mut self, result: Result<PathBuf, String>) {
+        match result {
+            Ok(exe) => {
+                self.update.status = "restarting";
+                self.update.error = None;
+                self.mark_dirty();
+                self.push_state_now();
+                update::restart_app(&exe);
+                let proxy = self.proxy.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(600)).await;
+                    let _ = proxy.send_event(UserEvent::Exit);
+                });
+            }
+            Err(error) => {
+                self.update.status = "error";
+                self.update.error = Some(error.clone());
+                self.set_notice(
+                    "error",
+                    format!("{}: {error}", self.lang.t("更新失败", "Update failed")),
+                );
+                self.mark_dirty();
+            }
+        }
     }
 
     // ------------------------------------------------------------------
